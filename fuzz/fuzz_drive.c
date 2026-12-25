@@ -4,7 +4,7 @@
  * between Notes and its Drive helper. The first byte picks which (and,
  * for HTTP answers, the status); the rest is the message.
  *
- * Text that comes out is valid UTF-8; no error ever holds a token; a
+ * Text that comes out is valid UTF-8; a token never gets into an error; a
  * request read, written and read again comes back the same; a return
  * with the wrong state never gives a code; a text is always the same as
  * itself. A wrong state never giving a code is in test_oauth's table. */
@@ -20,23 +20,30 @@ check_text (const char *s)
   FUZZ_CHECK (s == NULL || g_utf8_validate (s, -1, NULL));
 }
 
+/* Drive's errors do repeat Google's own message, so they are not a fixed
+ * list. But a token in the answer has no say in them: with its letters
+ * and digits changed (which keeps broken JSON broken and good JSON good),
+ * the message stays the same. */
 static void
-check_no_token (const char *message, const char *data, gsize len)
+check_no_token (const char *message, const char *json, gsize len, int status)
 {
-  /* Any "access_token" or "refresh_token" value in the input must not
-   * come back in a message. */
   static const char *const keys[] = { "\"access_token\":\"", "\"refresh_token\":\"" };
-  g_autofree char *copy = g_strndup (data, len);
-  for (gsize k = 0; message != NULL && k < G_N_ELEMENTS (keys); k++)
+  g_autofree char *copy = g_strndup (json, len);
+  for (gsize k = 0; k < G_N_ELEMENTS (keys); k++)
     {
-      const char *at = strstr (copy, keys[k]);
+      char *at = strstr (copy, keys[k]);
       if (at == NULL)
         continue;
       at += strlen (keys[k]);
-      g_autofree char *value = g_strndup (at, strcspn (at, "\"\\"));
-      if (strlen (value) >= 8)
-        FUZZ_CHECK (strstr (message, value) == NULL);
+      for (char *end = at + strcspn (at, "\"\\"); at < end; at++)
+        if (g_ascii_isdigit (*at))
+          *at = *at == '9' ? '0' : *at + 1;
+        else if (g_ascii_isalpha (*at))
+          *at = *at == 'z' || *at == 'Z' ? *at - 25 : *at + 1;
     }
+  g_autofree char *other = jn_drive_error (copy, (gssize) strlen (copy), status);
+  if (strlen (copy) == len) /* the copy ends at a zero byte: then it is another message */
+    FUZZ_CHECK (strcmp (message, other) == 0);
 }
 
 static void
@@ -106,7 +113,17 @@ drive_answers (const char *json, gsize len, int status)
   g_autofree char *msg = jn_drive_error (json, (gssize) len, status);
   FUZZ_CHECK (msg != NULL && *msg != '\0');
   check_text (msg);
-  check_no_token (msg, json, len);
+  check_no_token (msg, json, len, status);
+}
+
+static char *
+sign_in_says (const char *json, int status)
+{
+  JnOAuthTokens t;
+  g_autoptr (GError) error = NULL;
+  jn_oauth_parse_tokens (json, -1, status, &t, &error);
+  jn_oauth_tokens_clear (&t);
+  return error != NULL ? g_strdup (error->message) : NULL;
 }
 
 static void
@@ -124,8 +141,10 @@ sign_in (const char *json, gsize len, int status)
     }
   else
     {
-      check_text (error->message);
-      check_no_token (error->message, json, len);
+      /* The answer may hold tokens: an error repeats nothing from it. */
+      static const char *const plain[] = { "", "{}", "{\"error\":\"invalid_grant\"}",
+                                           "{\"access_token\":\"t\",\"scope\":\"other\"}", NULL };
+      FUZZ_CHECK (fuzz_our_words (error->message, sign_in_says, status, plain));
     }
   jn_oauth_tokens_clear (&t);
 

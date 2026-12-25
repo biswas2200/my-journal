@@ -5,7 +5,7 @@
  * the HTTP answers, the status; the rest is the message (any bytes).
  *
  * Text that comes out is valid UTF-8, so the screens can show it. An
- * error never holds the token or the refresh token. A request or answer
+ * error about the ADC file repeats nothing from it. A request or answer
  * that is read, written and read again comes back the same. */
 #define FUZZ_NOTES
 #include <string.h>
@@ -27,14 +27,6 @@ check_error (GError *error, gboolean failed)
       FUZZ_CHECK (error->message != NULL && *error->message != '\0');
       check_text (error->message);
     }
-}
-
-/* A secret worth looking for in an error: long enough to mean something. */
-static void
-check_secret_not_in (const char *secret, GError *error)
-{
-  if (secret != NULL && error != NULL && strlen (secret) >= 8)
-    FUZZ_CHECK (strstr (error->message, secret) == NULL);
 }
 
 static void
@@ -67,6 +59,17 @@ token (const char *json, gssize len, int status)
   g_clear_error (&error);
 }
 
+static char *
+adc_says (const char *json, int status)
+{
+  (void) status;
+  JnAdc a = { 0 };
+  g_autoptr (GError) error = NULL;
+  jn_adc_parse (json, -1, &a, &error);
+  jn_adc_clear (&a);
+  return error != NULL ? g_strdup (error->message) : NULL;
+}
+
 static void
 adc (const char *json, gssize len)
 {
@@ -80,19 +83,15 @@ adc (const char *json, gssize len)
       g_autofree char *form = jn_adc_token_form (&a);
       FUZZ_CHECK (form != NULL && strchr (form, ' ') == NULL && strchr (form, '\n') == NULL);
     }
+  else
+    {
+      /* The file holds secrets: an error repeats nothing from it. */
+      static const char *const plain[] = { "", "{\"type\":\"service_account\"}", "{\"type\":\"other\"}",
+                                           "{\"type\":\"authorized_user\"}", NULL };
+      FUZZ_CHECK (fuzz_our_words (error->message, adc_says, 0, plain));
+    }
   g_clear_error (&error);
   jn_adc_clear (&a);
-  /* A refresh token in a file that is not right is still never shown. */
-  g_autofree char *copy = g_strndup (json, (gsize) len);
-  const char *rt = strstr (copy, "\"refresh_token\":\"");
-  if (rt != NULL && !ok)
-    {
-      g_autofree char *value = g_strndup (rt + 17, strcspn (rt + 17, "\"\\"));
-      jn_adc_parse (json, len, &a, &error);
-      check_secret_not_in (value, error);
-      g_clear_error (&error);
-      jn_adc_clear (&a);
-    }
 }
 
 static gboolean

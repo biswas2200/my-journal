@@ -20,9 +20,9 @@ Markdown and SVG diagrams the AI writes after reading those pages.
 | `markdown` | the AI's enhanced copy, a topic reference | sane kinds and levels; no empty span; only http(s) links; citations are only numbers; all text valid UTF-8; a line without markup shown as written |
 | `svgsafe` | the AI's SVG diagram | the result is read again by separate rules: `<svg>` root of size 4000 at most; no script, style, link, image, `<use>` or embedded document; no handler, href or style attribute; only `url(#id)`; cleaning it again changes nothing |
 | `textify` | a fetched web page (any bytes) and a length limit | valid UTF-8, no control characters but newline and tab; a limit gives the start of the same text, cut on a character boundary |
-| `aiproto` | Gemini's answer, the sign-in token answer, the ADC file, an API key as typed, the messages between Notes and its AI helper | text that comes out is valid UTF-8; errors never hold the refresh token; an accepted key fits in a header as it is; a request holds a token or a key, never both; a request or answer written and read again comes back the same |
+| `aiproto` | Gemini's answer, the sign-in token answer, the ADC file, an API key as typed, the messages between Notes and its AI helper | text that comes out is valid UTF-8; an error about the ADC file is one of our own sentences, with nothing of the file in it; an accepted key fits in a header as it is; a request holds a token or a key, never both; a request or answer written and read again comes back the same |
 | `noteline` | the lines of a stored note | any line stored as any kind reads back as that kind and text; any stored line reads as a kind and stays it |
-| `drive` | Google Drive's and Google sign-in's answers, the client file, the browser's return, Notes ⇄ Drive helper messages (line by line too) | text out is valid UTF-8; no error holds a token; a request read, written and read again is the same; a text is the same as itself |
+| `drive` | Google Drive's and Google sign-in's answers, the client file, the browser's return, Notes ⇄ Drive helper messages (line by line too) | text out is valid UTF-8; a sign-in error is one of our own sentences, and changing a token in Drive's answer never changes the message; a request read, written and read again is the same; a text is the same as itself |
 
 ## On GitHub
 
@@ -113,6 +113,12 @@ unit tests):
   file's `type`, so a file whose `type` held the refresh token showed
   it. Nothing from the file is repeated now
   (`crash-adc-type-repeated-secret.json`).
+- `aiproto` and `drive`, a mistake in the checks and not in Notes: they
+  looked for the token in the error, and "t be read" is in our own
+  "could not be read". They now compare the error with the ones that
+  inputs without any secret get (`false-alarm-*.json`). Four leaks put
+  into the code on purpose were each caught; one of them only after
+  `seed-20-adc-incomplete.json`, as no saved input reached that message.
 - `markdown`, small: math of only braces (`$}}$`) came out as an empty
   span (`crash-empty-math-span.md`).
 
