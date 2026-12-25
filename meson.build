@@ -139,13 +139,25 @@ notes_drive_dep = declare_dependency(
   include_directories : include_directories('src/notes/drive'),
   dependencies : [notes_ai_dep, notes_core_dep],
 )
-# Notes asking the helper (token from your sign-in, then journal-ai).
+# The login keyring: a PIN's secret (see keyring.h), and Notes' own two,
+# Drive's sign-in and a Gemini API key.
+secret_dep = dependency('libsecret-1', version : '>= 0.20')
+notes_secrets_lib = static_library('notes-secrets', 'src/notes/secrets/secretstore.c',
+  dependencies : [glib_dep, secret_dep],
+)
+notes_secrets_dep = declare_dependency(
+  link_with : notes_secrets_lib,
+  include_directories : include_directories('src/notes/secrets'),
+  dependencies : [glib_dep, secret_dep],
+)
+# Notes asking the helper (an API key, or a token from your sign-in, then
+# journal-ai).
 notes_client_lib = static_library('notes-client', 'src/notes/ai/client.c',
-  dependencies : [notes_ai_dep, soup_dep],
+  dependencies : [notes_ai_dep, soup_dep, notes_secrets_dep],
 )
 notes_client_dep = declare_dependency(
   link_with : notes_client_lib,
-  dependencies : [notes_ai_dep, soup_dep],
+  dependencies : [notes_ai_dep, soup_dep, notes_secrets_dep],
 )
 
 # App
@@ -158,8 +170,6 @@ shared_ui_dep = declare_dependency(
   link_with : shared_ui_lib,
   dependencies : [shared_dep, gtk_dep],
 )
-# The login keyring, which holds the secret a PIN needs (see keyring.h).
-secret_dep = dependency('libsecret-1', version : '>= 0.20')
 gnome = import('gnome')
 resources = gnome.compile_resources('journal-resources',
   'data/journal.gresource.xml',
@@ -212,11 +222,11 @@ notes_drive_net_dep = declare_dependency(
 )
 # Notes' side: signing in, the keyring, starting journal-drive.
 notes_drive_client_lib = static_library('notes-drive-client', 'src/notes/drive/driveclient.c',
-  dependencies : [notes_drive_dep, soup_dep, secret_dep, shared_dep],
+  dependencies : [notes_drive_dep, soup_dep, notes_secrets_dep, shared_dep],
 )
 notes_drive_client_dep = declare_dependency(
   link_with : notes_drive_client_lib,
-  dependencies : [notes_drive_dep, soup_dep, secret_dep, shared_dep],
+  dependencies : [notes_drive_dep, soup_dep, notes_secrets_dep, shared_dep],
 )
 notes_ui_lib = static_library('notes-ui',
   'src/notes/ui/editor.c',

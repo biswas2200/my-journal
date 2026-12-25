@@ -17,6 +17,7 @@
 
 #include <gio/gio.h>
 #include "driveproto.h"
+#include "secretstore.h"
 
 /* How a sign-in ended: signed in (ok), failed (`error` says why, in plain
  * words), or stopped (ok FALSE, error NULL: its cancellable, a newer
@@ -49,24 +50,13 @@ struct JnBackup {
   void     (*free)        (JnBackup *self);
 };
 
-/* Where the refresh token lives. */
-typedef struct {
-  char    *(*load)  (gpointer user);                      /* NULL if none */
-  gboolean (*save)  (const char *token, gpointer user);
-  void     (*clear) (gpointer user);
-  gpointer user;
-} JnSecretStore;
-
-/* The GNOME login keyring ("Journal Notes: Google Drive"). */
-JnSecretStore jn_keyring_store (void);
-
 typedef struct {
   const char   *helper;      /* journal-drive */
   const char   *client_file; /* NULL: ~/.config/journal-notes/google-client.json */
   const char   *auth_url, *token_url, *revoke_url, *api_base; /* NULL: Google's */
   guint16       ports[JN_DRIVE_MAX_PORTS];                    /* none given: 443 */
   gsize         n_ports;
-  JnSecretStore store;       /* all NULL: the login keyring */
+  JnSecretStore store;       /* the refresh token; all NULL: the login keyring */
   /* Opens the sign-in page; FALSE (and why) if no browser took it.
    * NULL: the default browser, through the desktop's portal. */
   gboolean    (*open_uri) (const char *uri, gpointer user, GError **error);

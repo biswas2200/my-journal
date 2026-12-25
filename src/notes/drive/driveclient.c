@@ -2,7 +2,6 @@
 #include "driveclient.h"
 
 #include <string.h>
-#include <libsecret/secret.h>
 #include <libsoup/soup.h>
 #include "oauth.h"
 #include "openuri.h"
@@ -16,50 +15,6 @@ wipe_free (char **s)
   if (*s != NULL)
     memset (*s, 0, strlen (*s));
   g_clear_pointer (s, g_free);
-}
-
-/* ---- the login keyring ----------------------------------------------------- */
-
-static const SecretSchema *
-schema (void)
-{
-  static const SecretSchema s = {
-    "io.github.biswas2200.Journal.Notes.Drive", SECRET_SCHEMA_NONE,
-    { { "kind", SECRET_SCHEMA_ATTRIBUTE_STRING }, { "NULL", 0 } },
-    0, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-  };
-  return &s;
-}
-
-static char *
-keyring_load (gpointer user)
-{
-  (void) user;
-  char *t = secret_password_lookup_sync (schema (), NULL, NULL, "kind", "refresh", NULL);
-  char *out = g_strdup (t);
-  secret_password_free (t);
-  return out;
-}
-
-static gboolean
-keyring_save (const char *token, gpointer user)
-{
-  (void) user;
-  return secret_password_store_sync (schema (), SECRET_COLLECTION_DEFAULT, "Journal Notes: Google Drive", token, NULL,
-                                     NULL, "kind", "refresh", NULL);
-}
-
-static void
-keyring_clear (gpointer user)
-{
-  (void) user;
-  secret_password_clear_sync (schema (), NULL, NULL, "kind", "refresh", NULL);
-}
-
-JnSecretStore
-jn_keyring_store (void)
-{
-  return (JnSecretStore){ keyring_load, keyring_save, keyring_clear, NULL };
 }
 
 char *
@@ -814,7 +769,7 @@ jn_google_backup_new (const JnBackupConfig *config)
       g->ports[0] = 443;
       g->n_ports = 1;
     }
-  g->store = config->store.load != NULL ? config->store : jn_keyring_store ();
+  g->store = config->store.load != NULL ? config->store : jn_keyring_store (JN_SECRET_DRIVE);
   g->open_uri = config->open_uri != NULL ? config->open_uri : open_in_browser;
   g->open_user = config->open_user;
   g->session = soup_session_new_with_options ("timeout", 30, "user-agent", "Journal-Notes/1.0 (backup)", NULL);

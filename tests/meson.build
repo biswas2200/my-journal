@@ -33,6 +33,10 @@ foreach name : ['textify', 'netguard', 'aiproto']
   test(name, isolated, args : [exe], env : test_env, suite : 'core')
 endforeach
 
+# Notes' secrets, in libsecret's test backend: never the real keyring.
+exe = executable('test_secretstore', 'test_secretstore.c', dependencies : notes_secrets_dep)
+test('secretstore', isolated, args : [exe], env : test_env, suite : 'core')
+
 # Fetching from a local web server (no internet needed).
 exe = executable('test_fetch', 'test_fetch.c', dependencies : notes_fetch_dep)
 test('fetch', isolated, args : [exe], env : test_env, suite : 'core', timeout : 60)

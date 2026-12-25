@@ -102,9 +102,11 @@ on_activate (GApplication *app)
   g_autofree char *exports = jn_export_dir ();
   JnWindow *win = jn_window_new (GTK_APPLICATION (app), db, exports);
   jn_window_set_backup_dir (win, backups);
-  /* The AI helper next to Notes ($JOURNAL_AI_HELPER: a build tree). */
+  /* The AI helper next to Notes ($JOURNAL_AI_HELPER: a build tree). An
+   * API key you save lives in your login keyring. */
   const char *helper = g_getenv ("JOURNAL_AI_HELPER");
-  JnGeminiConfig ai = { helper != NULL && *helper != '\0' ? helper : JN_HELPER_PATH, NULL, NULL, NULL, NULL, { 0 }, 0 };
+  JnGeminiConfig ai = { 0 };
+  ai.helper = helper != NULL && *helper != '\0' ? helper : JN_HELPER_PATH;
   jn_window_set_enhancer (win, jn_gemini_enhancer_new (&ai));
   /* Google Drive backup; the helper next to Notes ($JOURNAL_DRIVE_HELPER:
    * a build tree). The sign-in lives in your login keyring. */

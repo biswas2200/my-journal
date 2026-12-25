@@ -4,14 +4,20 @@
 #include <string.h>
 #include <libsoup/soup.h>
 
+#define SET_UP "Enhance needs a way to reach Gemini. Paste an API key in the \xe2\x96\xbe menu beside Enhance, or " \
+               "sign in with: gcloud auth application-default login"
+
 typedef struct {
   JnEnhancer   base;
-  char        *helper, *adc_file, *token_url, *api_base, *project;
+  char        *helper, *adc_file, *token_url, *api_base, *key_api_base, *project;
   guint16      ports[JN_AI_MAX_PORTS];
   gsize        n_ports;
   SoupSession *session;
   char        *token;        /* cached access token */
   gint64       token_until;  /* monotonic seconds */
+  JnSecretStore keys;
+  char        *saved;        /* the key from the keyring, or NULL */
+  gboolean     loaded;       /* the keyring has been asked */
 } Gemini;
 
 typedef struct {
@@ -24,14 +30,21 @@ typedef struct {
 } Job;
 
 static void
+wipe_free (char **s)
+{
+  if (*s != NULL)
+    memset (*s, 0, strlen (*s));
+  g_clear_pointer (s, g_free);
+}
+
+static void
 job_finish (Job *job, const JnAiAnswer *answer, const char *error)
 {
   job->done (answer, error, job->user);
   g_free (job->req.endpoint);
   g_free (job->req.project);
-  if (job->req.token != NULL)
-    memset (job->req.token, 0, strlen (job->req.token));
-  g_free (job->req.token);
+  wipe_free (&job->req.token);
+  wipe_free (&job->req.key);
   g_strfreev (job->req.links);
   g_free ((char *) job->req.input.subject);
   g_free ((char *) job->req.input.topic);
@@ -90,7 +103,7 @@ run_helper (Job *job)
     }
   g_autofree char *json = jn_ai_request_to_json (&job->req);
   g_subprocess_communicate_utf8_async (job->proc, json, job->cancel, on_helper_done, job);
-  memset (json, 0, strlen (json)); /* it held the token */
+  memset (json, 0, strlen (json)); /* it held the token or key */
 }
 
 static void
@@ -118,14 +131,106 @@ on_token (GObject *src, GAsyncResult *res, gpointer data)
       return;
     }
   Gemini *g = job->g;
-  if (g->token != NULL)
-    memset (g->token, 0, strlen (g->token));
-  g_free (g->token);
+  wipe_free (&g->token);
   g->token = token;
   g->token_until = g_get_monotonic_time () / G_USEC_PER_SEC + MAX (expires - 120, 0); /* renew 2 min early */
   job->req.token = g_strdup (token);
   run_helper (job);
 }
+
+/* ---- which way to Gemini ------------------------------------------------ */
+
+/* The keyring is asked once, the first time it matters. */
+static const char *
+saved_key (Gemini *g)
+{
+  if (!g->loaded)
+    g->saved = g->keys.load (g->keys.user);
+  g->loaded = TRUE;
+  return g->saved;
+}
+
+/* The key in the environment, as it is there, and the variable's name.
+ * Gemini's own variable first: $GOOGLE_API_KEY may be for something else
+ * of Google's. */
+static const char *
+env_key (const char **name)
+{
+  static const char *const NAMES[] = { "GEMINI_API_KEY", "GOOGLE_API_KEY" };
+  for (gsize i = 0; i < G_N_ELEMENTS (NAMES); i++)
+    {
+      const char *value = g_getenv (NAMES[i]);
+      gsize blank = value != NULL ? strspn (value, " \t\r\n") : 0;
+      if (value != NULL && value[blank] != '\0')
+        {
+          *name = NAMES[i];
+          return value;
+        }
+    }
+  return NULL;
+}
+
+static JnAiAccess
+gemini_access (JnEnhancer *self)
+{
+  Gemini *g = (Gemini *) self;
+  const char *name = NULL;
+  if (saved_key (g) != NULL)
+    return JN_AI_SAVED_KEY;
+  if (env_key (&name) != NULL)
+    return JN_AI_ENV_KEY;
+  return g_file_test (g->adc_file, G_FILE_TEST_EXISTS) ? JN_AI_SIGN_IN : JN_AI_NONE;
+}
+
+static gboolean
+gemini_set_key (JnEnhancer *self, const char *typed, GError **error)
+{
+  Gemini *g = (Gemini *) self;
+  char *key = NULL;
+  if (typed == NULL)
+    g->keys.clear (g->keys.user);
+  else
+    {
+      key = jn_ai_key_clean (typed, error);
+      if (key == NULL)
+        return FALSE;
+      if (!g->keys.save (key, g->keys.user))
+        {
+          wipe_free (&key);
+          g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Your login keyring would not keep the key. Unlock it in "
+                       "the Passwords and Keys app, then save the key again.");
+          return FALSE;
+        }
+    }
+  wipe_free (&g->saved);
+  g->saved = key;
+  g->loaded = TRUE;
+  return TRUE;
+}
+
+/* ---- asking --------------------------------------------------------------- */
+
+/* With an API key: it goes to the helper as it is. `name` is the variable
+ * it came from, NULL for the keyring's. */
+static void
+start_with_key (Job *job, const char *raw, const char *name)
+{
+  job->req.key = jn_ai_key_clean (raw, NULL);
+  if (job->req.key == NULL)
+    {
+      g_autofree char *m = name != NULL
+        ? g_strdup_printf ("$%s does not hold an API key. Set it to the key alone, or save a key in the \xe2\x96\xbe "
+                           "menu beside Enhance.", name)
+        : g_strdup ("What your login keyring holds is not an API key. Paste the key again in the \xe2\x96\xbe menu "
+                    "beside Enhance.");
+      job_finish (job, NULL, m);
+      return;
+    }
+  job->req.endpoint = g_strdup_printf ("%sv1beta/models/%s:generateContent", job->g->key_api_base, JN_AI_MODEL);
+  run_helper (job);
+}
+
+static void start_signed_in (Job *job);
 
 static void
 gemini_start (JnEnhancer *self, const JnAiInput *in, char **links, GCancellable *cancel, JnEnhanceDone done,
@@ -146,13 +251,32 @@ gemini_start (JnEnhancer *self, const JnAiInput *in, char **links, GCancellable 
   memcpy (job->req.ports, g->ports, sizeof g->ports);
   job->req.n_ports = g->n_ports;
 
-  /* The sign-in: read fresh each time (you may have signed in again). */
+  const char *name = NULL;
+  JnAiAccess access = gemini_access (self);
+  if (access == JN_AI_SAVED_KEY)
+    start_with_key (job, saved_key (g), NULL);
+  else if (access == JN_AI_ENV_KEY)
+    {
+      const char *key = env_key (&name);
+      start_with_key (job, key, name);
+    }
+  else if (access == JN_AI_SIGN_IN)
+    start_signed_in (job);
+  else
+    job_finish (job, NULL, SET_UP);
+}
+
+/* With the sign-in: a one-hour token first, unless one is still good. */
+static void
+start_signed_in (Job *job)
+{
+  Gemini *g = job->g;
+  /* Read fresh each time (you may have signed in again). */
   g_autofree char *text = NULL;
   gsize len = 0;
   if (!g_file_get_contents (g->adc_file, &text, &len, NULL))
     {
-      job_finish (job, NULL, "You are not signed in to Google on this laptop. Sign in with: "
-                             "gcloud auth application-default login");
+      job_finish (job, NULL, SET_UP);
       return;
     }
   JnAdc adc = { 0 };
@@ -193,32 +317,50 @@ gemini_start (JnEnhancer *self, const JnAiInput *in, char **links, GCancellable 
 }
 
 static char *
-gemini_describe (JnEnhancer *self)
+describe_sign_in (Gemini *g)
 {
-  Gemini *g = (Gemini *) self;
   g_autofree char *text = NULL;
   JnAdc adc = { 0 };
   const char *project = g->project;
   if (project == NULL && g_file_get_contents (g->adc_file, &text, NULL, NULL) && jn_adc_parse (text, -1, &adc, NULL))
     project = adc.project;
-  char *d = g_strdup_printf ("%s on Vertex AI, project %s", JN_AI_MODEL, project != NULL ? project : "(none set)");
+  char *d = g_strdup_printf ("%s on Vertex AI, project %s, with your Google Cloud sign-in", JN_AI_MODEL,
+                             project != NULL ? project : "(none set)");
   if (text != NULL)
     memset (text, 0, strlen (text));
   jn_adc_clear (&adc);
   return d;
 }
 
+static char *
+gemini_describe (JnEnhancer *self)
+{
+  const char *name = NULL;
+  switch (gemini_access (self))
+    {
+    case JN_AI_SAVED_KEY:
+      return g_strdup (JN_AI_MODEL " through the Gemini API, with the API key saved in your login keyring");
+    case JN_AI_ENV_KEY:
+      env_key (&name);
+      return g_strdup_printf ("%s through the Gemini API, with the API key in $%s", JN_AI_MODEL, name);
+    case JN_AI_SIGN_IN:
+      return describe_sign_in ((Gemini *) self);
+    default:
+      return g_strdup (JN_AI_MODEL " (not set up yet)");
+    }
+}
+
 static void
 gemini_free (JnEnhancer *self)
 {
   Gemini *g = (Gemini *) self;
-  if (g->token != NULL)
-    memset (g->token, 0, strlen (g->token));
-  g_free (g->token);
+  wipe_free (&g->token);
+  wipe_free (&g->saved);
   g_free (g->helper);
   g_free (g->adc_file);
   g_free (g->token_url);
   g_free (g->api_base);
+  g_free (g->key_api_base);
   g_free (g->project);
   g_clear_object (&g->session);
   g_free (g);
@@ -229,7 +371,9 @@ jn_gemini_enhancer_new (const JnGeminiConfig *c)
 {
   Gemini *g = g_new0 (Gemini, 1);
   g->base.start = gemini_start;
+  g->base.access = gemini_access;
   g->base.describe = gemini_describe;
+  g->base.set_key = gemini_set_key;
   g->base.free = gemini_free;
   g->helper = g_strdup (c->helper);
   const char *env_adc = g_getenv ("GOOGLE_APPLICATION_CREDENTIALS");
@@ -238,6 +382,8 @@ jn_gemini_enhancer_new (const JnGeminiConfig *c)
               : g_build_filename (g_get_user_config_dir (), "gcloud", "application_default_credentials.json", NULL);
   g->token_url = g_strdup (c->token_url != NULL ? c->token_url : JN_TOKEN_URL);
   g->api_base = g_strdup (c->api_base != NULL ? c->api_base : "https://aiplatform.googleapis.com/");
+  g->key_api_base = g_strdup (c->key_api_base != NULL ? c->key_api_base : "https://generativelanguage.googleapis.com/");
+  g->keys = c->keys.load != NULL ? c->keys : jn_keyring_store (JN_SECRET_GEMINI);
   const char *env_project = g_getenv ("GOOGLE_CLOUD_PROJECT");
   g->project = g_strdup (c->project != NULL ? c->project : env_project != NULL && *env_project != '\0' ? env_project : NULL);
   if (c->n_ports > 0)

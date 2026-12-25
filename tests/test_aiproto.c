@@ -82,7 +82,7 @@ test_adc (void)
 
 /* Google's two kinds of key (made up): the older one, and the "auth keys"
  * AI Studio has made since May 2026. */
-#define OLD_KEY "AIzaSyMadeUpForTests-000000000000_00000"
+#define OLD_KEY "AIzaSy-MadeUp-for-tests-00"
 #define NEW_KEY "AQ.MadeUpForTests-0000000000000000000000_000000000000"
 
 static void

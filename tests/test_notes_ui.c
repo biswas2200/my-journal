@@ -561,6 +561,9 @@ typedef struct {
   const char   *reply, *error;
   gboolean      hold;  /* does not answer until fake_answer (held) */
   struct FakeCall *held;
+  JnAiAccess    access;
+  char         *key;       /* the last one saved */
+  const char   *key_error; /* why the next one is not */
 } Fake;
 
 typedef struct FakeCall {
@@ -616,11 +619,36 @@ fake_describe (JnEnhancer *self)
   return g_strdup ("a stand-in AI");
 }
 
+static JnAiAccess
+fake_access (JnEnhancer *self)
+{
+  return ((Fake *) self)->access;
+}
+
+static gboolean
+fake_set_key (JnEnhancer *self, const char *key, GError **error)
+{
+  Fake *f = (Fake *) self;
+  if (key != NULL && f->key_error != NULL)
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED, f->key_error);
+      return FALSE;
+    }
+  g_free (f->key);
+  f->key = g_strdup (key);
+  f->access = key != NULL ? JN_AI_SAVED_KEY : JN_AI_NONE;
+  return TRUE;
+}
+
 static void
 fake_free (JnEnhancer *self)
 {
   (void) self; /* the test owns it */
 }
+
+/* Answers with `reply`, reached with a Google Cloud sign-in. */
+#define FAKE_AI(text) \
+  { .base = { fake_start, fake_access, fake_describe, fake_set_key, fake_free }, .reply = text, .access = JN_AI_SIGN_IN }
 
 static void
 close_other_windows (GtkWindow *keep)
@@ -657,7 +685,7 @@ test_enhance (void)
   gint64 old = jn_db_start_session (db, t0, 100);
   jn_db_save_session (db, old, "- pages are fixed-size blocks", "", 200);
   JnWindow *win = jn_window_new (NULL, db, dir);
-  Fake fake = { { fake_start, fake_describe, fake_free }, 0, NULL, NULL, NULL, NULL, NULL, "## Idea\n- more [1]", NULL, FALSE, NULL };
+  Fake fake = FAKE_AI ("## Idea\n- more [1]");
   jn_window_set_enhancer (win, &fake.base);
   gtk_window_present (GTK_WINDOW (win));
   pump (200);
@@ -1863,7 +1891,8 @@ test_close_while_enhancing (void)
   jn_db_set_setting (db, "ai_consent", "yes");
   JnWindow *win = jn_window_new (NULL, db, dir);
   jn_window_set_backup_dir (win, backups);
-  Fake fake = { { fake_start, fake_describe, fake_free }, 0, NULL, NULL, NULL, NULL, NULL, "## Idea", NULL, TRUE, NULL };
+  Fake fake = FAKE_AI ("## Idea");
+  fake.hold = TRUE;
   jn_window_set_enhancer (win, &fake.base);
   gtk_window_present (GTK_WINDOW (win));
   pump (100);
