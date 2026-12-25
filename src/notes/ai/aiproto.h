@@ -36,6 +36,18 @@ char    *jn_adc_token_form (const JnAdc *adc);
  * *expires_in is its lifetime in seconds, 0 to JN_TOKEN_MAX_SECONDS. */
 char    *jn_token_parse    (const char *json, gssize len, int status, gint64 *expires_in, GError **error);
 
+/* ---- an API key instead of a sign-in ----------------------------------- */
+
+#define JN_AI_KEY_MIN 20
+#define JN_AI_KEY_MAX 512
+/* The key as typed or pasted, without the spaces around it; NULL (and
+ * why, never repeating it) if it cannot be one. Whether it works, only
+ * Google knows. */
+char *jn_ai_key_clean   (const char *typed, GError **error);
+/* `text` with every copy of `secret` shown as "(hidden)": Google's own
+ * error messages can repeat a key. NULL text gives NULL. */
+char *jn_ai_hide_secret (const char *text, const char *secret);
+
 /* ---- what goes to Gemini ------------------------------------------------ */
 
 typedef struct {
@@ -65,7 +77,11 @@ char *jn_ai_enhanced_copy  (const char *topic, const char *subject, const char *
 /* ---- Notes <-> helper ---------------------------------------------------- */
 
 typedef struct {
-  char      *endpoint, *project, *token;
+  char      *endpoint;
+  /* Exactly one of these: a sign-in's one-hour access token (with the
+   * project it is used for), or an API key. */
+  char      *token, *project;
+  char      *key;
   guint16    ports[JN_AI_MAX_PORTS]; /* the only TCP ports the helper may connect to */
   gsize      n_ports;
   char     **links;                  /* the Sources lines, as typed */

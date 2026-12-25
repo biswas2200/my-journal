@@ -103,6 +103,36 @@ jn_token_parse (const char *json, gssize len, int status, gint64 *expires_in, GE
   return token;
 }
 
+/* ---- the API key ------------------------------------------------------- */
+
+char *
+jn_ai_key_clean (const char *typed, GError **error)
+{
+  char *key = g_strstrip (g_strdup (typed != NULL ? typed : ""));
+  gsize len = strlen (key);
+  /* What Google's keys are made of, plus the rest of base64 in case that
+   * changes. No spaces or line ends: it goes into a header. */
+  gsize fits = strspn (key, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.+/=");
+  if (len == 0)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Paste an API key first.");
+  else if (fits != len || len < JN_AI_KEY_MIN || len > JN_AI_KEY_MAX)
+    g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                 "That does not look like an API key. Copy only the key itself: one long word, no spaces or quotes.");
+  else
+    return key;
+  wipe_free (&key); /* what was pasted may still hold a key */
+  return NULL;
+}
+
+char *
+jn_ai_hide_secret (const char *text, const char *secret)
+{
+  if (text == NULL || secret == NULL || *secret == '\0')
+    return g_strdup (text);
+  g_auto (GStrv) parts = g_strsplit (text, secret, -1);
+  return g_strjoinv ("(hidden)", parts);
+}
+
 /* ---- the request ----------------------------------------------------------- */
 
 static const char RULES[] =
@@ -259,9 +289,13 @@ jn_ai_parse_response (const char *json, gssize len, int status, GError **error)
   if (status != 200 || o == NULL)
     {
       const char *msg = jn_json_str (err, "message");
+      gboolean about_key = msg != NULL && strstr (msg, "API key") != NULL;
       if (status == 429)
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_BUSY, "Gemini is busy or over its quota; try again in a minute "
                      "(%s).", msg != NULL ? msg : "HTTP 429");
+      else if (msg != NULL && about_key)
+        g_set_error (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "Google did not accept the API key (%s) Check "
+                     "it, or paste a new one, in the \xe2\x96\xbe menu beside Enhance.", msg);
       else if (msg != NULL)
         g_set_error (error, G_IO_ERROR, G_IO_ERROR_FAILED, "Gemini refused the request: %s", msg);
       else
@@ -375,6 +409,7 @@ jn_ai_request_to_json (const JnAiRequest *r)
   add_string (b, "endpoint", r->endpoint);
   add_string (b, "project", r->project);
   add_string (b, "token", r->token);
+  add_string (b, "key", r->key);
   json_builder_set_member_name (b, "ports");
   json_builder_begin_array (b);
   for (gsize i = 0; i < r->n_ports; i++)
@@ -413,8 +448,16 @@ jn_ai_request_from_json (const char *json, gssize len, JnAiRequest *out, GError 
   JsonParser *p;
   JsonObject *o = jn_json_object (json, len, &p);
   const char *endpoint = jn_json_str (o, "endpoint"), *token = jn_json_str (o, "token"), *note = jn_json_str (o, "note");
+  const char *key = jn_json_str (o, "key");
   JsonArray *ports = jn_json_arr (o, "ports");
-  gboolean ok = endpoint != NULL && token != NULL && note != NULL && ports != NULL;
+  gboolean one = (token != NULL) != (key != NULL); /* a sign-in or a key, never both */
+  gboolean ok = endpoint != NULL && one && note != NULL && ports != NULL;
+  if (ok && key != NULL)
+    {
+      char *clean = jn_ai_key_clean (key, NULL);
+      ok = g_strcmp0 (clean, key) == 0;
+      wipe_free (&clean);
+    }
   if (ok)
     {
       gboolean https = g_str_has_prefix (endpoint, "https://");
@@ -440,6 +483,7 @@ jn_ai_request_from_json (const char *json, gssize len, JnAiRequest *out, GError 
   out->endpoint = g_strdup (endpoint);
   out->project = g_strdup (jn_json_str (o, "project"));
   out->token = g_strdup (token);
+  out->key = g_strdup (key);
   out->links = strv (o, "links");
   out->input.subject = g_strdup (jn_json_str (o, "subject") != NULL ? jn_json_str (o, "subject") : "");
   out->input.topic = g_strdup (jn_json_str (o, "topic") != NULL ? jn_json_str (o, "topic") : "");
@@ -456,6 +500,7 @@ jn_ai_request_clear (JnAiRequest *r)
   g_clear_pointer (&r->endpoint, g_free);
   g_clear_pointer (&r->project, g_free);
   wipe_free (&r->token);
+  wipe_free (&r->key);
   g_clear_pointer (&r->links, g_strfreev);
   g_free ((char *) r->input.subject);
   g_free ((char *) r->input.topic);

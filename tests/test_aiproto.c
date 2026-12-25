@@ -1,12 +1,12 @@
 /* Tests for the AI exchange (src/notes/ai/aiproto.c), LeetCode style (see
- * cases.h): reading your Google sign-in (ADC), the token request and
- * answer, the request sent to Gemini, reading Gemini's answer, and the
- * messages between Notes and its AI helper.
+ * cases.h): reading your Google sign-in (ADC) or API key, the token
+ * request and answer, the request sent to Gemini, reading Gemini's
+ * answer, and the messages between Notes and its AI helper.
  *
- * Constraints: every input here comes from a file or a server, so it may
- * be missing, broken, huge or hostile; nothing may crash, and secrets
- * (refresh token, client secret, access token) must never appear in an
- * error message. */
+ * Constraints: every input here comes from a person, a file or a server,
+ * so it may be missing, broken, huge or hostile; nothing may crash, and
+ * secrets (API key, refresh token, client secret, access token) must
+ * never appear in an error message. */
 #include <string.h>
 #include <json-glib/json-glib.h>
 #include "aiproto.h"
@@ -75,6 +75,74 @@ test_adc (void)
                                            "\"refresh_token\":\"r\"}", -1, &a, &e) && a.project == NULL,
            "Expected read with no project");
   jn_adc_clear (&a);
+  jr_cases_done (&c);
+}
+
+/* ---- the API key ------------------------------------------------------------- */
+
+/* Google's two kinds of key (made up): the older one, and the "auth keys"
+ * AI Studio has made since May 2026. */
+#define OLD_KEY "AIzaSyMadeUpForTests-000000000000_00000"
+#define NEW_KEY "AQ.MadeUpForTests-0000000000000000000000_000000000000"
+
+static void
+test_key (void)
+{
+  JrCases c = { "key", 0, 0 };
+  g_autofree char *longest = g_strnfill (JN_AI_KEY_MAX, 'a');
+  g_autofree char *too_long = g_strnfill (JN_AI_KEY_MAX + 1, 'a');
+  const struct { const char *name, *typed, *want, *says; } t[] = {
+    { "older key",              OLD_KEY, OLD_KEY, NULL },
+    { "auth key",               NEW_KEY, NEW_KEY, NULL },
+    { "pasted with spaces and a line end", " \t" NEW_KEY " \r\n", NEW_KEY, NULL },
+    { "longest",                longest, longest, NULL },
+    { "nothing",                "", NULL, "Paste" },
+    { "NULL",                   NULL, NULL, "Paste" },
+    { "only spaces",            " \n ", NULL, "Paste" },
+    { "too long",               too_long, NULL, "does not look like" },
+    { "too short",              "AIzaSy", NULL, "does not look like" },
+    { "two words",              "AIzaSyMadeUpForTests 0000000000000", NULL, "does not look like" },
+    { "a line inside (would add a header)", OLD_KEY "\r\nX-Evil: 1", NULL, "does not look like" },
+    { "quotes",                 "\"" OLD_KEY "\"", NULL, "does not look like" },
+    { "the whole shell line",   "export GEMINI_API_KEY=" OLD_KEY, NULL, "does not look like" },
+    { "the page's address",     "https://aistudio.google.com/apikey", NULL, "does not look like" },
+    { "not ASCII",              "AIzaSyMadeUpForTests\xe2\x80\xa6 0000000000", NULL, "does not look like" },
+    { "broken UTF-8",           "AIzaSyMadeUpForTests\xff\xfe" "0000000000", NULL, "does not look like" },
+  };
+  for (gsize i = 0; i < G_N_ELEMENTS (t); i++)
+    {
+      g_autoptr (GError) error = NULL;
+      g_autofree char *got = jn_ai_key_clean (t[i].typed, &error);
+      gboolean ok = t[i].want != NULL ? g_strcmp0 (got, t[i].want) == 0 && error == NULL
+                                      : got == NULL && error != NULL && strstr (error->message, t[i].says) != NULL &&
+                                        strstr (error->message, "MadeUp") == NULL;
+      jr_case (&c, t[i].name, ok, "Expected %s  Got %s", t[i].want != NULL ? t[i].want : t[i].says,
+               got != NULL ? got : error != NULL ? error->message : "nothing");
+    }
+  jr_cases_done (&c);
+}
+
+/* Google's own errors can repeat the key ("Consumer 'api_key:AIza…' has
+ * been suspended"): it never reaches the screen. */
+static void
+test_hide_secret (void)
+{
+  JrCases c = { "hide secret", 0, 0 };
+  static const struct { const char *name, *text, *secret, *want; } t[] = {
+    { "once",       "Consumer 'api_key:" OLD_KEY "' has been suspended.", OLD_KEY,
+                    "Consumer 'api_key:(hidden)' has been suspended." },
+    { "twice",      OLD_KEY " and " OLD_KEY, OLD_KEY, "(hidden) and (hidden)" },
+    { "not there",  "Permission denied.", OLD_KEY, "Permission denied." },
+    { "all of it",  OLD_KEY, OLD_KEY, "(hidden)" },
+    { "no secret",  "Permission denied.", NULL, "Permission denied." },
+    { "empty secret", "Permission denied.", "", "Permission denied." },
+    { "no text",    NULL, OLD_KEY, NULL },
+  };
+  for (gsize i = 0; i < G_N_ELEMENTS (t); i++)
+    {
+      g_autofree char *got = jn_ai_hide_secret (t[i].text, t[i].secret);
+      jr_case (&c, t[i].name, g_strcmp0 (got, t[i].want) == 0, "Expected %s  Got %s", t[i].want, got);
+    }
   jr_cases_done (&c);
 }
 
@@ -233,6 +301,14 @@ test_response (void)
                    "\"status\":\"PERMISSION_DENIED\"}}", 403, NULL, "Permission denied" },
     { "quota",     "{\"error\":{\"code\":429,\"message\":\"Resource exhausted\",\"status\":\"RESOURCE_EXHAUSTED\"}}",
                    429, NULL, "try again" },
+    { "a wrong older key", "{\"error\":{\"code\":400,\"message\":\"API key not valid. Please pass a valid API key.\","
+                   "\"status\":\"INVALID_ARGUMENT\"}}", 400, NULL, "beside Enhance" },
+    { "a wrong auth key", "{\"error\":{\"code\":401,\"message\":\"API key not valid. Please pass a valid API key.\","
+                   "\"status\":\"UNAUTHENTICATED\"}}", 401, NULL, "beside Enhance" },
+    { "an expired key says so", "{\"error\":{\"code\":400,\"message\":\"API key expired. Please renew the API key.\"}}",
+                   400, NULL, "API key expired" },
+    { "a wrong request is not about the key", "{\"error\":{\"code\":400,\"message\":\"Request too large.\"}}",
+                   400, NULL, "Gemini refused the request: Request too large." },
     { "not JSON",  "<html>gateway</html>", 502, NULL, "502" },
     { "JSON that made json-glib abort (fuzzing)", "null{\"candidates\":[]}", 200, NULL, "HTTP 200" },
     { "two values, which json-glib 1.8 leaks (fuzzing)", "{}{\"candidates\":[]}", 200, NULL, "HTTP 200" },
@@ -302,9 +378,25 @@ test_messages (void)
   g_free (r.project);
   g_free (r.token);
 
+  /* With an API key instead of a sign-in: the key, no token, no project. */
+  r.key = (char *) NEW_KEY;
+  r.token = r.project = NULL;
+  r.endpoint = (char *) "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+  g_autofree char *keyed = jn_ai_request_to_json (&r);
+  g_assert_true (jn_ai_request_from_json (keyed, -1, &back, &error));
+  g_assert_cmpstr (back.key, ==, NEW_KEY);
+  g_assert_null (back.token);
+  g_assert_null (back.project);
+  jn_ai_request_clear (&back);
+  g_assert_null (back.key);
+
   /* Broken or hostile requests are refused, not half-used. */
   static const char *bad[] = { "", "{", "[]", "{\"endpoint\":5}", "{\"endpoint\":\"x\",\"token\":\"t\"}",
                                "{\"endpoint\":\"https://a\",\"token\":\"t\",\"ports\":[70000],\"note\":\"\"}",
+                               /* neither a token nor a key, both, or a key that would add a header */
+                               "{\"endpoint\":\"https://a\",\"ports\":[443],\"note\":\"\"}",
+                               "{\"endpoint\":\"https://a\",\"token\":\"t\",\"key\":\"" OLD_KEY "\",\"ports\":[443],\"note\":\"\"}",
+                               "{\"endpoint\":\"https://a\",\"key\":\"" OLD_KEY "\\r\\nX-Evil: 1\",\"ports\":[443],\"note\":\"\"}",
                                "{\"endpoint\":\"https://a\",\"token\":\"t\",\"ports\":[1,2,3,4,5,6,7,8,9],\"note\":\"\"}" };
   for (gsize i = 0; i < G_N_ELEMENTS (bad); i++)
     {
@@ -363,6 +455,8 @@ main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/aiproto/adc", test_adc);
+  g_test_add_func ("/aiproto/key", test_key);
+  g_test_add_func ("/aiproto/hide-secret", test_hide_secret);
   g_test_add_func ("/aiproto/token", test_token);
   g_test_add_func ("/aiproto/request", test_request);
   g_test_add_func ("/aiproto/response", test_response);

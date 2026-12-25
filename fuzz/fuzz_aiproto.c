@@ -1,6 +1,7 @@
 /* Fuzz target: every message Notes and its AI helper read. The first
  * byte picks which (Gemini's answer, the sign-in token, the ADC file,
- * Notes' request to the helper, the helper's answer to Notes) and, for
+ * Notes' request to the helper, the helper's answer to Notes, an API key
+ * as typed) and, for
  * the HTTP answers, the status; the rest is the message (any bytes).
  *
  * Text that comes out is valid UTF-8, so the screens can show it. An
@@ -125,11 +126,17 @@ request (const char *json, gssize len)
   FUZZ_CHECK (g_str_has_prefix (r.endpoint, "https://") || g_str_has_prefix (r.endpoint, "http://"));
   check_text (r.endpoint);
   check_text (r.token);
+  /* A sign-in's token or an API key, never both or neither; a key can go
+   * into a header as it is. */
+  FUZZ_CHECK ((r.token != NULL) != (r.key != NULL));
+  if (r.key != NULL)
+    FUZZ_CHECK (strpbrk (r.key, " \r\n") == NULL && strlen (r.key) <= JN_AI_KEY_MAX);
   check_text (r.input.note);
   g_autofree char *out = jn_ai_request_to_json (&r);
   JnAiRequest b;
   FUZZ_CHECK (jn_ai_request_from_json (out, -1, &b, NULL));
-  FUZZ_CHECK (strcmp (r.endpoint, b.endpoint) == 0 && strcmp (r.token, b.token) == 0);
+  FUZZ_CHECK (strcmp (r.endpoint, b.endpoint) == 0 && g_strcmp0 (r.token, b.token) == 0);
+  FUZZ_CHECK (g_strcmp0 (r.key, b.key) == 0);
   FUZZ_CHECK (g_strcmp0 (r.project, b.project) == 0);
   FUZZ_CHECK (r.n_ports == b.n_ports && memcmp (r.ports, b.ports, sizeof r.ports) == 0);
   FUZZ_CHECK (strcmp (r.input.note, b.input.note) == 0 && strcmp (r.input.topic, b.input.topic) == 0);
@@ -141,6 +148,30 @@ request (const char *json, gssize len)
   check_text (body);
   jn_ai_request_clear (&r);
   jn_ai_request_clear (&b);
+}
+
+/* A key as typed: whatever comes out fits in a header as it is, and an
+ * error of Google's that repeats it is shown without it. */
+#define KEY_AS_TYPED 0xff
+
+static void
+key (const char *text, gssize len)
+{
+  GError *error = NULL;
+  g_autofree char *typed = g_strndup (text, (gsize) len);
+  g_autofree char *k = jn_ai_key_clean (typed, &error);
+  check_error (error, k == NULL);
+  if (k != NULL)
+    {
+      gsize n = strlen (k);
+      FUZZ_CHECK (n >= JN_AI_KEY_MIN && n <= JN_AI_KEY_MAX && strstr (typed, k) != NULL);
+      for (gsize i = 0; i < n; i++)
+        FUZZ_CHECK (g_ascii_isgraph (k[i]));
+      g_autofree char *said = g_strdup_printf ("Consumer 'api_key:%s' is stopped (%s)", k, k);
+      g_autofree char *shown = jn_ai_hide_secret (said, k);
+      FUZZ_CHECK (strstr (shown, k) == NULL);
+    }
+  g_clear_error (&error);
 }
 
 static void
@@ -187,6 +218,11 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
   int status = STATUS[(data[0] >> 4) % G_N_ELEMENTS (STATUS)];
   const char *json = (const char *) data + 1;
   gssize len = (gssize) size - 1;
+  if (data[0] == KEY_AS_TYPED) /* a byte of its own: the saved inputs keep their meaning */
+    {
+      key (json, len);
+      return 0;
+    }
   switch (data[0] % 5)
     {
     case 0: gemini (json, len, status); break;
