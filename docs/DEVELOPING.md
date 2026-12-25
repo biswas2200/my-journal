@@ -22,8 +22,9 @@ journal                     the start screen (src/launcher). Starts one of
 The two helpers get one JSON request on stdin and write their answer on
 stdout: journal-ai one JSON object, journal-drive one line per topic as
 soon as it is done, then an end line (so a backup cut short still tells
-Notes about every Doc it made). They hold a one-hour access token and never the sign-in
-itself. They start with an empty environment and refuse to work without
+Notes about every Doc it made). They hold a one-hour access token and
+never the sign-in itself; journal-ai holds the person's Gemini API key
+instead when that is how they reach Gemini. They start with an empty environment and refuse to work without
 their lock.
 
 ## Where things live
@@ -37,6 +38,7 @@ their lock.
 | Exports | `~/Documents/Notes/<subject>/<topic>.md` | |
 | Google client file | `~/.config/journal-notes/google-client.json` | the user's own Desktop OAuth client |
 | Drive sign-in | GNOME login keyring | "Journal Notes: Google Drive" |
+| Gemini API key | GNOME login keyring, or `$GEMINI_API_KEY` / `$GOOGLE_API_KEY` | "Journal Notes: Gemini API key"; used before the sign-in below |
 | AI sign-in | `~/.config/gcloud/application_default_credentials.json` | gcloud's ADC |
 
 ### Changing a store's schema
@@ -66,8 +68,12 @@ add a trigger, or the backup will not notice the change.
 - **Secrets stay put.**
   - Tokens and keys are wiped from memory after use (`wipe_free`,
     `memset` before `g_free`).
-  - They are never written to a file or put in an error message, and
-    never cross into a helper except as the one-hour access token.
+  - They are never written to a file or put in an error message
+    (Google's own errors can repeat a key: `jn_ai_hide_secret`).
+  - Only two things cross into a helper: a one-hour access token, or,
+    as it has no short-lived stand-in, a Gemini API key.
+  - A request that carries one is never sent on to another address
+    (`SOUP_MESSAGE_NO_REDIRECT`).
 - **Outside input is not trusted.** This covers web pages, Google's
   answers, the AI's Markdown and SVG, and a damaged store.
   - Read JSON only through `jsonsafe.h`.
@@ -170,6 +176,11 @@ runs with `JN_LOAD_SLACK=4`.
     defaults hide overflow.
   - A rule like `.sidebar list > row` beats `row.current`, so scope
     style rules the same way.
+- libsoup drops `Authorization` when a redirect leaves the site, but
+  takes a header of our own (`x-goog-api-key`) along. It does not follow
+  a 307 after a POST, but does follow a 302: test with that one.
+- A made-up key in a test must not have a real key's shape (`AIza` and
+  35 more), or secret scanners report it.
 - A blocking read in a main-loop callback freezes the window for as long
   as the other side likes. The sign-in's return address once waited 5 s
   on a connection that said nothing; read it asynchronously, with a

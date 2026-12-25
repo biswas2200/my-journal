@@ -1,7 +1,8 @@
 # Journal and Notes: test and safety report
 
-1 November 2026, release 0.1.6. What protects your writing, how it was
-tested, what testing found since 0.1.0, and what only you can check.
+25 December 2026, release 0.1.6 and the Gemini API key coming after it.
+What protects your writing, how it was tested, what testing found since
+0.1.0, and what only you can check.
 
 ## What protects what
 
@@ -32,7 +33,9 @@ tested, what testing found since 0.1.0, and what only you can check.
   a damaged file is never opened or backed up over a good one.
 - **The AI helper** (`journal-ai`) does the network work of an Enhance:
   no files, ports 443 and 80 only, never this laptop or your home
-  network; it sees a one-hour token, never your sign-in.
+  network; it sees a one-hour token, never your sign-in. If you use a
+  Gemini API key instead, it sees that key for the one run (a key has no
+  one-hour stand-in) and sends it only to Gemini.
 - **The Drive helper** (`journal-drive`) does the network work of a
   backup: no files, port 443 only, a one-hour token. Notes asks Google
   only for `drive.file` (the files it made itself, never the rest of
@@ -53,7 +56,7 @@ and 2-Step Verification on your Google account cover that.
 
 | Check | Result |
 | --- | --- |
-| Unit, UI and integration tests (LeetCode style: tables of cases plus random "hidden" cases) | 51 suites, all pass |
+| Unit, UI and integration tests (LeetCode style: tables of cases plus random "hidden" cases) | 52 suites, all pass |
 | AddressSanitizer + UBSan | clean (core, sandbox); the UI suite's exit leaks are GTK's own (none from this code) |
 | Valgrind (core tests and fuzz replays) | 0 errors, 0 leaks |
 | GCC static analyzer (GCC 15 here, GCC 13 on GitHub) | 0 findings |
@@ -78,6 +81,8 @@ and 2-Step Verification on your Google account cover that.
 | The same review | An Enhance (or a sign-in) still out kept the window alive past the end, so the closing backup could be skipped | One day's closing backup missing | 0.1.5 |
 | The live check with Google | A line right after a bullet was joined onto it in the Doc (and in Export .md); `<tags>` in a note was dropped; Google's escaped Markdown failed the read-back | Lines merged, a word lost in the copy (your notes were never touched) | 0.1.5 |
 | The Report menu | All three programs asked GTK for its light style (3 is LIGHT, 2 is DARK) | Light menus and dialogs, nearly invisible window buttons | 0.1.6 |
+| The API key's redirect test | libsoup would have taken the key along if Gemini's address had sent the request on | No: found before any release had keys | after 0.1.6 |
+| The header test | A long topic name made the Notes window at least 1414 px wide | A window wider than some screens | after 0.1.6 |
 | GitHub's older compiler | Two analyzer complaints about correct code | No | 0.1.6 |
 
 Each has a test that fails on the old code and passes on the new one;
@@ -129,13 +134,11 @@ you.
 These need your laptop, your accounts or sudo. The steps are in
 [TESTING.md](TESTING.md), "Manual checks":
 
-- **Install** (not done yet; the laptop still runs the 11 Oct build):
-  `sudo meson install -C build --no-rebuild && sudo tools/install-apparmor.sh && tools/check-apparmor.sh`.
-  Until then, the AppArmor layer isn't active and Notes has no Drive
-  backup or Report button.
+- **An enhanced copy with a real API key** (#13). Gemini's refusal of a
+  wrong key was checked live; a real key is yours to make.
 - **Google**: the app is in "Testing", so Google ends the sign-in after
-  7 days (Notes then asks you to sign in again). Publishing it needs a
-  homepage and a privacy policy page.
+  7 days (Notes then asks you to sign in again). The home page and
+  privacy policy it needs for publishing are ready.
 - A Doc's earlier versions (File, Version history) after a backup
   (#16, step 4), and the report forms (#17).
 - Lid close while writing (#1), the PIN on a new keyring (#11), a real

@@ -270,9 +270,8 @@ reported from the start screen: the Journal itself may not open links.
 ## AI enhanced copy
 
 **✦ Enhance** (`Ctrl+Shift+E`) writes an enhanced copy of the open
-session with Gemini 3.8 Flash on Vertex AI, using your Google sign-in
-(`gcloud auth application-default login`; the project is the sign-in's
-quota project, or `$GOOGLE_CLOUD_PROJECT`). The copy appears read-only
+session with Google's Gemini 3.8 Flash, with
+[your own access to it](#your-own-access-to-gemini). The copy appears read-only
 next to your note and is kept with its session; **your note is never
 changed**. It keeps your headings, order and points and writes in your
 plain style (a few of your other notes go along as samples). It may add
@@ -306,14 +305,54 @@ It shrinks to fit the pane. **★ Topic reference** in the sidebar puts every
 enhanced copy of the topic together, oldest first, and exports as
 `<topic> (reference).md`.
 
+### Your own access to Gemini
+
+Notes comes with no key and no account: each person uses their own. It
+takes the first of these that is set up, and sends nothing of the others:
+
+| | Access | Good for |
+| --- | --- | --- |
+| 1 | An API key saved in Notes (**▾** beside Enhance), kept in your login keyring | most people |
+| 2 | An API key in `$GEMINI_API_KEY`, else `$GOOGLE_API_KEY` | developers who have one set |
+| 3 | A Google Cloud sign-in (Application Default Credentials), on Vertex AI | Google Cloud users |
+
+**An API key** (the quickest): click **▾** beside Enhance, then **Get a
+key from Google…**, make one in Google AI Studio, paste it and **Save the
+key**. **Forget the key** takes it off this computer; delete it in AI
+Studio as well to stop it everywhere.
+
+A variable set in a terminal's settings (`~/.bashrc`) is often not seen
+by an app started from its icon. Save the key in Notes instead.
+
+**A Google Cloud sign-in**: `gcloud auth application-default login`. The
+project is the sign-in's quota project, or `$GOOGLE_CLOUD_PROJECT`.
+
+Good to know before using a key
+([Google's terms](https://ai.google.dev/gemini-api/terms)):
+
+- **Free tier:** Google may use what is sent and the answers to improve
+  its products, and people there may read them. With billing turned on
+  for the key's project, they are not used that way.
+- You must be 18 or older to use the Gemini API.
+- In the European Economic Area, Switzerland and the UK, use a key whose
+  project has billing turned on.
+
+### How it stays contained
+
 The first time, Notes asks before anything is sent and says exactly
-what goes where. How it stays contained:
+what goes where (once for an API key and once for a Google Cloud
+sign-in, as their terms differ).
 
 - **The journal is never involved**: it has no network (two locks, see
   below) and Notes cannot read its files.
 - **Notes keeps your sign-in.** It trades it for a one-hour access token
   at Google; the refresh token and client secret never leave Notes, and
   the token lives only in memory.
+- **An API key has no one-hour stand-in**, so the helper below gets the
+  key itself, for that one run. It goes to Gemini's address in a header
+  and nowhere else, not even if that address sends the request on; and
+  if one of Google's error messages repeats it, it is shown as
+  "(hidden)". It is never written to a file.
 - **A separate helper does the network work** (`libexec/journal-ai`),
   one run per Enhance, started with an empty environment. Before any
   network use it locks itself (Landlock): no file of yours can be read or
@@ -421,7 +460,7 @@ what goes where. How it stays contained:
   files: like every program in your session, Notes could still ask the
   keyring service (over D-Bus) for any secret in your unlocked login
   keyring, the Journal's "Journal PIN key" included. Notes only asks
-  for its own Drive sign-in; that key alone opens nothing without the
+  for its own Drive sign-in and Gemini API key; that key alone opens nothing without the
   PIN and the journal file, which Notes cannot read.
 - **What the app cannot protect against:** someone who already runs
   programs as you (malware, a stolen login) can wait for you to unlock,
@@ -527,7 +566,7 @@ what only you can check is in [REPORT.md](REPORT.md).
 
 | Check | Result (30 Oct 2026) | How |
 | --- | --- | --- |
-| Unit, UI and integration tests | 48 suites, all pass | `meson test -C build` |
+| Unit, UI and integration tests | 52 suites, all pass | `meson test -C build` |
 | Network jail: every non-local socket family, random and 64-bit domains, a real TCP listener that must receive nothing, io_uring, x32, threads, child programs | all refused | `tests/test_netjail.c` |
 | AppArmor profile, probed from outside without the jail | TCP, UDP, IPv6, DNS via resolved and the link portal refused | `tools/check-apparmor.sh` |
 | Crash safety: writer killed with SIGKILL at random moments, 50 times per run | every acknowledged save survives and decrypts; file passes `PRAGMA integrity_check`; a PIN change cut off half-way always leaves the old or new PIN working | `tests/test_crash.c` |
@@ -609,9 +648,11 @@ src/notes/    `journal-notes`: Notes (study notes, AI enhanced copy)
               locked-down Drive work), driveclient (sign-in, keyring,
               starting the helper)
   ai/         textify (page to text), netguard (which links and
-              addresses), aiproto (sign-in, Gemini request and answer,
+              addresses), aiproto (sign-in, API key, Gemini request and answer,
               Notes <-> helper messages), fetch (Sources), client (Notes'
-              side), helper.c (`journal-ai`, the locked-down helper)
+              side: which access to use), helper.c (`journal-ai`, the
+              locked-down helper)
+  secrets/    secretstore (Notes' two items in the login keyring)
   ui/         editor (formats, Markdown mode), clock_bar (the study
               stopwatch and timer row), md_view (the formatted
               copy), notes_window

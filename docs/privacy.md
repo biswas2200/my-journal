@@ -1,6 +1,6 @@
 # Privacy policy: Journal Notes
 
-Last changed: 1 November 2026
+Last changed: 25 December 2026
 
 Journal Notes ("Journal & Notes") is a desktop app for Linux: a private
 journal and a separate Notes app for study notes. It runs on your own
@@ -57,18 +57,31 @@ including the Limited Use requirements.
 
 ## AI enhanced copy (optional)
 
-If you choose **✦ Enhance** on a study session (Notes asks you first,
-once), Notes sends to Google's Gemini model, in your own Google Cloud
-project and with your own Google sign-in:
+If you choose **✦ Enhance** on a study session, Notes sends to Google's
+Gemini model, with your own access to it (a Gemini API key of yours, or
+your own Google Cloud sign-in; Notes comes with neither):
 
 - that session's note and the names of its subject and topic;
 - the text of the web pages you listed as its sources (Notes fetches
   them from those websites, so they see a request from your computer);
 - a few short samples of your other notes, so the copy reads like you.
 
-Google's Cloud terms for your project apply to that request. The
-developer of Journal Notes receives none of it. Your note itself is
-never changed: the enhanced copy is saved beside it, on your computer.
+Notes asks you before the first time, once for each kind of access,
+because Google's terms for them differ:
+
+- **With an API key**, the
+  [Gemini API terms](https://ai.google.dev/gemini-api/terms) apply. On
+  its free tier, Google may use what is sent and the answers to improve
+  its products, and people there may read them. With billing turned on
+  for the key's project, they are not used that way.
+- **With a Google Cloud sign-in**, Google Cloud's terms for your project
+  apply.
+
+An API key you save in Notes is kept in your computer's login keyring
+and is sent only to Google, with your request.
+
+The developer of Journal Notes receives none of this. Your note itself
+is never changed: the enhanced copy is saved beside it, on your computer.
 
 ## Reporting a problem (optional)
 
@@ -95,9 +108,11 @@ statement applies there. No note or journal text is ever included.
 - **From your computer:** delete `~/.local/share/journal-notes/` (Notes
   and its backups), `~/Documents/Notes/` (exports and rescue copies),
   `~/.local/share/journal/` (the Journal) and `~/.config/journal-notes/`,
-  and remove "Journal Notes: Google Drive" (and the Journal's own item,
-  if you set a PIN) from your login keyring, in the Passwords and Keys
-  app.
+  and remove "Journal Notes: Google Drive", "Journal Notes: Gemini API
+  key" (and the Journal's own item, if you set a PIN) from your login
+  keyring, in the Passwords and Keys app. **▾ → Forget the key** beside
+  Enhance removes the API key too; delete it in Google AI Studio to stop
+  it everywhere.
 
 ## Changes and questions
 

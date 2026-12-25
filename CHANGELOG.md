@@ -1,5 +1,28 @@
 # Changes
 
+## Next (not released yet)
+
+Enhance with your own Gemini API key.
+
+### Notes: no Google Cloud needed for Enhance
+
+- **▾** beside Enhance: paste a Gemini API key and **Save the key**. It
+  is kept in your login keyring, never in a file. **Get a key from
+  Google…** opens the page that makes one; **Forget the key** removes it.
+- `$GEMINI_API_KEY` or `$GOOGLE_API_KEY` works too. Your Google Cloud
+  sign-in (`gcloud auth application-default login`) still does, and is
+  used when there is no key.
+- With nothing set up, Enhance opens that menu instead of failing.
+- Notes asks once more before the first send with a key: on Gemini's free
+  tier, Google may use what is sent to improve its products.
+
+### Fixed
+
+- A long topic name no longer makes the Notes window wider than the
+  screen: the title in the header is cut with "…".
+- The header's menu buttons (Drive, Report) look like the buttons beside
+  them.
+
 ## 0.1.6 (1 November 2026)
 
 Report a problem from the app; the dark style, made whole.
