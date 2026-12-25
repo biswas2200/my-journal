@@ -1,6 +1,6 @@
 # Changes
 
-## Next (not released yet)
+## 0.1.7 (25 December 2026)
 
 Enhance with your own Gemini API key.
 

@@ -1,6 +1,6 @@
 # Journal and Notes: test and safety report
 
-25 December 2026, release 0.1.6 and the Gemini API key coming after it.
+25 December 2026, release 0.1.7.
 What protects your writing, how it was tested, what testing found since
 0.1.0, and what only you can check.
 
@@ -64,7 +64,7 @@ and 2-Step Verification on your Google account cover that.
 | Crash safety: writer killed with SIGKILL at random moments | Journal 50 times, Notes 25 times while saving and backing up: nothing reported saved is ever lost |
 | Memory growth: the Journal's screens and lock cycles, 30 tours of everything in Notes | no growth |
 | Load: 10 000 topics, 100 000 sessions, 1 MB notes | open a topic 5-20 ms, longest typing freeze under 15 ms |
-| Sanity: each release installed beside the one before, old notes opened in the new and back | 0.1.1 to 0.1.6: every check passes |
+| Sanity: each release installed beside the one before, old notes opened in the new and back | 0.1.1 to 0.1.7: every check passes |
 | Live check with Google (1 Nov 2026, test notes) | sign-in through the portal and keyring, three Docs made, updated in place, private, nothing made twice, backup on close |
 | SonarQube Cloud quality gate | passed: 0 open issues, A ratings |
 | GitHub CI (build, tests, sanitizers, sanity, 11 fuzz jobs) | all 14 jobs pass |
@@ -81,8 +81,8 @@ and 2-Step Verification on your Google account cover that.
 | The same review | An Enhance (or a sign-in) still out kept the window alive past the end, so the closing backup could be skipped | One day's closing backup missing | 0.1.5 |
 | The live check with Google | A line right after a bullet was joined onto it in the Doc (and in Export .md); `<tags>` in a note was dropped; Google's escaped Markdown failed the read-back | Lines merged, a word lost in the copy (your notes were never touched) | 0.1.5 |
 | The Report menu | All three programs asked GTK for its light style (3 is LIGHT, 2 is DARK) | Light menus and dialogs, nearly invisible window buttons | 0.1.6 |
-| The API key's redirect test | libsoup would have taken the key along if Gemini's address had sent the request on | No: found before any release had keys | after 0.1.6 |
-| The header test | A long topic name made the Notes window at least 1414 px wide | A window wider than some screens | after 0.1.6 |
+| The API key's redirect test | libsoup would have taken the key along if Gemini's address had sent the request on | No: found before any release had keys | 0.1.7 |
+| The header test | A long topic name made the Notes window at least 1414 px wide | A window wider than some screens | 0.1.7 |
 | GitHub's older compiler | Two analyzer complaints about correct code | No | 0.1.6 |
 
 Each has a test that fails on the old code and passes on the new one;
