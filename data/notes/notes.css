@@ -16,7 +16,7 @@ window.notes headerbar {
 }
 .title-text { color: #CFCFCF; }
 .faint { color: #808080; }
-button.nav, button.add, menubutton.add > button, button.tool {
+button.nav, menubutton.nav > button, button.add, menubutton.add > button, button.tool {
   background: #1A1A1A;
   color: #EDEDED;
   border: 1px solid #2B2B2B;
@@ -24,8 +24,8 @@ button.nav, button.add, menubutton.add > button, button.tool {
   border-radius: 6px;
   padding: 4px 10px;
 }
-button.nav:hover, button.add:hover, menubutton.add > button:hover, button.tool:hover { border-color: #5C5C5C; }
-button.nav:checked { background: #22303F; border-color: #6C8EBF; }
+button.nav:hover, menubutton.nav > button:hover, button.add:hover, menubutton.add > button:hover, button.tool:hover { border-color: #5C5C5C; }
+button.nav:checked, menubutton.nav > button:checked { background: #22303F; border-color: #6C8EBF; }
 button.nav:disabled { color: #5C5C5C; }
 
 .sidebar { background: #101010; }
@@ -84,8 +84,9 @@ textview text selection, entry selection { background: #3A3A3A; color: #FFFFFF; 
 entry { background: #1A1A1A; color: #EDEDED; border: 1px solid #3A3A3A; }
 
 /* The AI's enhanced copy: read-only, set apart by the Notes blue. */
-button.enhance { border-color: #3F5470; }
-button.enhance:hover { border-color: #6C8EBF; }
+button.enhance, menubutton.enhance > button { border-color: #3F5470; }
+button.enhance:hover, menubutton.enhance > button:hover { border-color: #6C8EBF; }
+menubutton.enhance > button { padding: 4px 6px; border-left-width: 0; border-radius: 0 6px 6px 0; }
 .ai-pane { background: #0E1218; border-left: 1px solid #2E3E52; }
 .ai-head { padding: 8px 12px; border-bottom: 1px solid #1E2733; color: #9FB6D6; font-size: 11px; }
 textview.ai-text, textview.ai-text text {
@@ -116,5 +117,8 @@ window.dialog.message box.dialog-action-area button:focus-visible { outline-colo
  * small amber stripe; so does "Changed since the last backup". */
 .sidebar list > row.topic-row.due { box-shadow: inset 3px 0 #C9A227; }
 .page-info label.due { color: #C9A227; }
-.drive-menu { padding: 8px; min-width: 260px; }
-.drive-menu > label { padding: 4px 6px 8px 6px; }
+/* The header's menus: Drive, and the way to Gemini beside Enhance. */
+.header-menu { padding: 8px; min-width: 260px; }
+.header-menu > label { padding: 4px 6px 8px 6px; }
+.header-menu > label.error { color: #E06C6C; }
+.header-menu > entry { margin: 0 6px 4px 6px; }

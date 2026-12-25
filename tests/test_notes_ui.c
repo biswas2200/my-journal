@@ -2020,6 +2020,238 @@ test_report (void)
   remove_tree (dir);
 }
 
+/* ---- an API key for Enhance ----------------------------------------------- */
+
+#define KEY "AQ.MadeUpForTests-0000000000000000000000"
+
+static gboolean
+record_launch (const char *uri, GError **error)
+{
+  return record_open (uri, NULL, error);
+}
+
+static GtkWidget *
+find_type (GtkWidget *root, GType type)
+{
+  if (G_TYPE_CHECK_INSTANCE_TYPE (root, type))
+    return root;
+  for (GtkWidget *c = gtk_widget_get_first_child (root); c != NULL; c = gtk_widget_get_next_sibling (c))
+    {
+      GtkWidget *f = find_type (c, type);
+      if (f != NULL)
+        return f;
+    }
+  return NULL;
+}
+
+/* A label under `root` holding `text`. */
+static gboolean
+says (GtkWidget *root, const char *text)
+{
+  if (GTK_IS_LABEL (root) && strstr (gtk_label_get_text (GTK_LABEL (root)), text) != NULL)
+    return TRUE;
+  for (GtkWidget *c = gtk_widget_get_first_child (root); c != NULL; c = gtk_widget_get_next_sibling (c))
+    if (says (c, text))
+      return TRUE;
+  return FALSE;
+}
+
+/* The question on top of `win`, or NULL. */
+static GtkWidget *
+question (JnWindow *win)
+{
+  GtkWidget *found = NULL;
+  GList *all = gtk_window_list_toplevels ();
+  for (GList *l = all; l != NULL; l = l->next)
+    if (l->data != win && gtk_widget_get_visible (l->data))
+      found = l->data;
+  g_list_free (all);
+  return found;
+}
+
+static gboolean
+click (GtkWidget *root, const char *label)
+{
+  GtkWidget *b = find_button (root, label);
+  if (b == NULL || !gtk_widget_get_visible (b))
+    return FALSE;
+  g_signal_emit_by_name (b, "clicked");
+  pump (100);
+  return TRUE;
+}
+
+/* The ▾ menu beside Enhance: says how Gemini is reached, keeps and
+ * forgets a key, and opens by itself when nothing is set up. A key's
+ * terms are not the sign-in's, so agreeing to one is not agreeing to the
+ * other. */
+static void
+ai_key_cases (JrCases *c, JnWindow *win, Fake *fake, GtkWidget *entry)
+{
+  JnDb *db = jn_window_db (win);
+  GtkWidget *menu = jn_window_ai_menu (win);
+  /* Nothing set up: Enhance opens the menu instead of failing. */
+  gboolean started = jn_window_enhance (win);
+  pump (100);
+  jr_case (c, "nothing set up: the menu opens, nothing is sent", !started && gtk_widget_get_visible (menu) &&
+           fake->calls == 0 && question (win) == NULL, "started %d, open %d, calls %d", started,
+           gtk_widget_get_visible (menu), fake->calls);
+  jr_case (c, "it says both ways", strstr (jn_window_ai_line (win), "API key") != NULL &&
+           strstr (jn_window_ai_line (win), "gcloud") != NULL, "Got %s", jn_window_ai_line (win));
+  GtkWidget *forget = find_button (menu, "Forget the key");
+  jr_case (c, "nothing to forget yet", forget != NULL && !gtk_widget_get_visible (forget), "Expected it hidden");
+
+  g_clear_pointer (&opened_uri, g_free);
+  click (menu, "Get a key from Google\xe2\x80\xa6");
+  jr_case (c, "Google's page for keys", g_strcmp0 (opened_uri, "https://aistudio.google.com/apikey") == 0, "Got %s",
+           opened_uri);
+  opener_fails = TRUE;
+  click (menu, "Get a key from Google\xe2\x80\xa6");
+  opener_fails = FALSE;
+  jr_case (c, "no browser: the address is said", strstr (jn_window_ai_line (win), "https://aistudio.google.com/apikey") != NULL,
+           "Got %s", jn_window_ai_line (win));
+
+  /* Not a key: said in the menu, which stays open with what was typed. */
+  gtk_menu_button_popup (GTK_MENU_BUTTON (gtk_widget_get_ancestor (menu, GTK_TYPE_MENU_BUTTON)));
+  pump (50);
+  fake->key_error = "That does not look like an API key.";
+  gtk_editable_set_text (GTK_EDITABLE (entry), "hello");
+  click (menu, "Save the key");
+  jr_case (c, "refused: said here, still open", fake->key == NULL && gtk_widget_get_visible (menu) &&
+           strstr (jn_window_ai_line (win), fake->key_error) != NULL &&
+           g_strcmp0 (gtk_editable_get_text (GTK_EDITABLE (entry)), "hello") == 0, "Kept %s; says %s", fake->key,
+           jn_window_ai_line (win));
+
+  /* A key: kept, the menu closes, and nothing of it stays on screen. */
+  fake->key_error = NULL;
+  gtk_editable_set_text (GTK_EDITABLE (entry), KEY);
+  click (menu, "Save the key");
+  jr_case (c, "saved", g_strcmp0 (fake->key, KEY) == 0 && !gtk_widget_get_visible (menu) &&
+           strstr (jn_window_status (win), "login keyring") != NULL, "Kept %s; status %s", fake->key, jn_window_status (win));
+  jr_case (c, "the entry is empty again", *gtk_editable_get_text (GTK_EDITABLE (entry)) == '\0', "Got text");
+
+  /* Agreeing to the sign-in's way was not agreeing to this one. */
+  jn_db_set_setting (db, "ai_consent", "yes");
+  started = jn_window_enhance (win);
+  pump (200);
+  GtkWidget *ask = question (win);
+  jr_case (c, "a key asks again, with its own terms", !started && fake->calls == 0 && ask != NULL &&
+           says (ask, "a stand-in AI") && says (ask, "free tier"), "started %d, asked %d", started, ask != NULL);
+  if (ask != NULL)
+    click (ask, "Send to the AI");
+  g_autofree char *agreed = jn_db_get_setting (db, "ai_consent_key");
+  jr_case (c, "agreed: sent, and remembered", fake->calls == 1 && g_strcmp0 (agreed, "yes") == 0, "calls %d, setting %s",
+           fake->calls, agreed);
+  pump (200);
+  started = jn_window_enhance (win);
+  jr_case (c, "not asked twice", started && fake->calls == 2, "started %d, calls %d", started, fake->calls);
+  pump (200);
+
+  /* Forgotten: back to nothing. */
+  GtkWidget *button = gtk_widget_get_ancestor (menu, GTK_TYPE_MENU_BUTTON);
+  gtk_menu_button_popup (GTK_MENU_BUTTON (button));
+  pump (50);
+  jr_case (c, "the menu says what is used", strstr (jn_window_ai_line (win), "Enhance uses a stand-in AI") != NULL &&
+           gtk_widget_get_visible (forget), "Got %s", jn_window_ai_line (win));
+  click (menu, "Forget the key");
+  jr_case (c, "forgotten", fake->key == NULL && !gtk_widget_get_visible (menu) &&
+           strstr (jn_window_status (win), "forgotten") != NULL, "Kept %s; status %s", fake->key, jn_window_status (win));
+
+  /* A key typed but not saved does not wait in the menu. */
+  gtk_menu_button_popup (GTK_MENU_BUTTON (button));
+  pump (50);
+  gtk_editable_set_text (GTK_EDITABLE (entry), KEY);
+  gtk_menu_button_popdown (GTK_MENU_BUTTON (button));
+  pump (100);
+  jr_case (c, "closed: not left in the entry", *gtk_editable_get_text (GTK_EDITABLE (entry)) == '\0', "Got text");
+
+  /* The other way round: a key's yes is not the sign-in's. */
+  jn_db_set_setting (db, "ai_consent", "no");
+  fake->access = JN_AI_SIGN_IN;
+  started = jn_window_enhance (win);
+  pump (200);
+  ask = question (win);
+  jr_case (c, "the sign-in asks for itself", !started && ask != NULL && !says (ask, "free tier"), "started %d, asked %d",
+           started, ask != NULL);
+  close_other_windows (GTK_WINDOW (win));
+  pump (50);
+}
+
+static void
+test_ai_key (void)
+{
+  g_autofree char *dir = g_dir_make_tmp ("notes-ui-XXXXXX", NULL);
+  g_autofree char *path = g_build_filename (dir, "notes.db", NULL);
+  JnDb *db = jn_db_open (path, NULL);
+  JnWindow *win = jn_window_new (NULL, db, dir);
+  Fake fake = FAKE_AI ("## Idea");
+  fake.access = JN_AI_NONE;
+  jn_window_set_enhancer (win, &fake.base);
+  jn_window_set_opener (win, record_launch);
+  gtk_window_present (GTK_WINDOW (win));
+  jn_window_add_subject (win, "OS");
+  jn_window_add_topic (win, "Paging");
+  type (jn_window_editor (win), "- a page table maps pages to frames");
+  pump (100);
+  GtkWidget *menu = jn_window_ai_menu (win);
+  GtkWidget *entry = find_type (menu, GTK_TYPE_PASSWORD_ENTRY);
+  JrCases c = { "ai key", 0, 0 };
+  jr_case (&c, "the key is typed hidden", entry != NULL, "Expected a password entry");
+  if (entry != NULL)
+    ai_key_cases (&c, win, &fake, entry);
+  jr_cases_done (&c);
+  g_clear_pointer (&opened_uri, g_free);
+  gtk_window_destroy (GTK_WINDOW (win));
+  pump (50);
+  g_free (fake.note);
+  g_free (fake.subject);
+  g_free (fake.topic);
+  g_free (fake.links);
+  g_free (fake.style);
+  g_free (fake.key);
+  remove_tree (dir);
+}
+
+/* ---- the header --------------------------------------------------------------- */
+
+/* The header with every button in it (as under the start screen) fits the
+ * window Notes opens (1080 px), however long the topic's name: a header
+ * that needs more makes the window wider than you left it. */
+static void
+header_fits (JnWindow *win)
+{
+  int least = 0;
+  gtk_widget_measure (gtk_window_get_titlebar (GTK_WINDOW (win)), GTK_ORIENTATION_HORIZONTAL, -1, &least, NULL, NULL,
+                      NULL);
+  g_assert_cmpint (least, <=, 1080);
+}
+
+static void
+test_header_fits (void)
+{
+  g_autofree char *dir = g_dir_make_tmp ("notes-ui-XXXXXX", NULL);
+  g_autofree char *path = g_build_filename (dir, "notes.db", NULL);
+  GtkCssProvider *css = gtk_css_provider_new ();
+  gtk_css_provider_load_from_resource (css, "/io/github/biswas2200/Journal/Notes/notes.css");
+  gtk_style_context_add_provider_for_display (gdk_display_get_default (), GTK_STYLE_PROVIDER (css),
+                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  JnWindow *win = jn_window_new (NULL, jn_db_open (path, NULL), dir);
+  Fake fake = FAKE_AI ("## Idea");
+  jn_window_set_enhancer (win, &fake.base);
+  jn_window_set_drive (win, &fake_drive_new ()->base);
+  Left left = { 0, 0 };
+  jn_window_set_navigation (win, on_left, &left);
+  gtk_window_present (GTK_WINDOW (win));
+  jn_window_add_subject (win, "Data structures and algorithms");
+  jn_window_add_topic (win, "Prefix sums, difference arrays and the two-pointer method");
+  pump (100);
+  header_fits (win);
+  gtk_window_destroy (GTK_WINDOW (win));
+  pump (50);
+  gtk_style_context_remove_provider_for_display (gdk_display_get_default (), GTK_STYLE_PROVIDER (css));
+  g_object_unref (css);
+  remove_tree (dir);
+}
+
 /* ---- memory: nothing keeps growing ---------------------------------------- */
 
 static gsize
@@ -2158,6 +2390,8 @@ main (int argc, char **argv)
   g_test_add_func ("/notes-ui/drive-sign-in", test_drive_sign_in);
   g_test_add_func ("/notes-ui/close-while-enhancing", test_close_while_enhancing);
   g_test_add_func ("/notes-ui/report", test_report);
+  g_test_add_func ("/notes-ui/ai-key", test_ai_key);
+  g_test_add_func ("/notes-ui/header-fits", test_header_fits);
   g_test_add_func ("/notes-ui/no-growth", test_no_growth);
   return g_test_run ();
 }

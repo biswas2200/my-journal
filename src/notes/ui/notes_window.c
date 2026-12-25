@@ -40,6 +40,8 @@ struct _JnWindow {
   GCancellable *ai_cancel;
   gint64        enhancing;     /* the session being enhanced, or 0 */
   GtkWidget    *enhance_button, *split, *ai_pane, *ai_title;
+  GtkWidget    *ai_button, *ai_line, *ai_entry, *ai_forget; /* the ▾ menu beside it */
+  JrLaunch      open;          /* opens Google's page for keys */
   JnMdView     *ai_view;
   gboolean      reference;     /* the topic reference is showing */
 
@@ -100,6 +102,7 @@ update_title (JnWindow *win)
     }
   else
     gtk_label_set_text (GTK_LABEL (win->title), "Notes");
+  gtk_widget_set_tooltip_text (win->title, gtk_label_get_text (GTK_LABEL (win->title))); /* whole, when it is cut */
 }
 
 static void
@@ -787,6 +790,7 @@ jn_window_set_enhancer (JnWindow *win, JnEnhancer *enhancer)
   if (win->enhancer != NULL)
     win->enhancer->free (win->enhancer);
   win->enhancer = enhancer;
+  gtk_widget_set_visible (win->ai_button, enhancer != NULL);
   update_page (win);
 }
 
@@ -871,6 +875,8 @@ start_enhancing (JnWindow *win)
   jn_session_clear (&s);
 }
 
+/* "Send to the AI": remembered for this way to Gemini, then asked for
+ * again (should the way have changed meanwhile, that one asks too). */
 static void
 on_consent (GObject *src, GAsyncResult *res, gpointer data)
 {
@@ -878,10 +884,33 @@ on_consent (GObject *src, GAsyncResult *res, gpointer data)
   int choice = gtk_alert_dialog_choose_finish (GTK_ALERT_DIALOG (src), res, NULL);
   if (choice == 1 && win->db != NULL)
     {
-      jn_db_set_setting (win->db, "ai_consent", "yes");
-      start_enhancing (win);
+      jn_db_set_setting (win->db, g_object_get_data (src, "jn-consent"), "yes");
+      jn_window_enhance (win);
     }
   g_object_unref (win);
+}
+
+/* Before the first time: what goes where. A key's terms are not a Google
+ * Cloud sign-in's, so each is agreed to on its own (`setting`). */
+static void
+ask_consent (JnWindow *win, const char *setting, gboolean key)
+{
+  g_autofree char *where = win->enhancer->describe (win->enhancer);
+  GtkAlertDialog *d = gtk_alert_dialog_new ("Send this note to the AI?");
+  g_autofree char *detail = g_strdup_printf (
+    "To write the enhanced copy, Notes sends this session's text, its subject and topic, the pages in Sources "
+    "(if you added any), and a few of your other notes (so it can write in your style) to Google: %s.\n\n%s"
+    "Your journal is never sent: Notes cannot even read it. Your note itself is never changed.", where,
+    key ? "On Gemini's free tier, Google may use what is sent to improve its products, and people there may read "
+          "it. With billing turned on for the key's project, it is not used that way.\n\n" : "");
+  gtk_alert_dialog_set_detail (d, detail);
+  const char *buttons[] = { "Cancel", "Send to the AI", NULL };
+  gtk_alert_dialog_set_buttons (d, buttons);
+  gtk_alert_dialog_set_cancel_button (d, 0);
+  gtk_alert_dialog_set_default_button (d, 1);
+  g_object_set_data (G_OBJECT (d), "jn-consent", (gpointer) setting);
+  gtk_alert_dialog_choose (d, GTK_WINDOW (win), NULL, on_consent, g_object_ref (win));
+  g_object_unref (d);
 }
 
 JnClockBar *
@@ -913,23 +942,19 @@ jn_window_enhance (JnWindow *win)
       set_status (win, "Write something first: the AI works from your own note.");
       return FALSE;
     }
-  g_autofree char *consent = jn_db_get_setting (win->db, "ai_consent");
+  JnAiAccess access = win->enhancer->access (win->enhancer);
+  if (access == JN_AI_NONE)
+    {
+      set_status (win, "Enhance needs a way to reach Gemini first: see the menu beside it.");
+      gtk_menu_button_popup (GTK_MENU_BUTTON (win->ai_button));
+      gtk_widget_grab_focus (win->ai_entry);
+      return FALSE;
+    }
+  const char *setting = access == JN_AI_SIGN_IN ? "ai_consent" : "ai_consent_key";
+  g_autofree char *consent = jn_db_get_setting (win->db, setting);
   if (g_strcmp0 (consent, "yes") != 0)
     {
-      g_autofree char *where = win->enhancer->describe (win->enhancer);
-      GtkAlertDialog *d = gtk_alert_dialog_new ("Send this note to the AI?");
-      g_autofree char *detail = g_strdup_printf (
-        "To write the enhanced copy, Notes sends this session's text, its subject and topic, the pages in Sources "
-        "(if you added any), "
-        "and a few of your other notes (so it can write in your style) to Google: %s, using your Google sign-in.\n\n"
-        "Your journal is never sent: Notes cannot even read it. Your note itself is never changed.", where);
-      gtk_alert_dialog_set_detail (d, detail);
-      const char *buttons[] = { "Cancel", "Send to the AI", NULL };
-      gtk_alert_dialog_set_buttons (d, buttons);
-      gtk_alert_dialog_set_cancel_button (d, 0);
-      gtk_alert_dialog_set_default_button (d, 1);
-      gtk_alert_dialog_choose (d, GTK_WINDOW (win), NULL, on_consent, g_object_ref (win));
-      g_object_unref (d);
+      ask_consent (win, setting, access != JN_AI_SIGN_IN);
       return FALSE;
     }
   start_enhancing (win);
@@ -949,6 +974,158 @@ on_hide_ai (GtkButton *b, gpointer data)
   (void) b;
   JnWindow *win = data;
   gtk_widget_set_visible (win->ai_pane, FALSE);
+}
+
+/* ---- the ▾ menu beside Enhance: the way to Gemini ----------------------------- */
+
+#define KEY_PAGE "https://aistudio.google.com/apikey"
+
+static void
+say_ai (JnWindow *win, const char *text, gboolean wrong)
+{
+  gtk_label_set_text (GTK_LABEL (win->ai_line), text);
+  if (wrong)
+    gtk_widget_add_css_class (win->ai_line, "error");
+  else
+    gtk_widget_remove_css_class (win->ai_line, "error");
+}
+
+/* Only as the menu opens: asking may unlock the login keyring. */
+static void
+on_ai_menu_shown (GtkWidget *menu, gpointer data)
+{
+  (void) menu;
+  JnWindow *win = data;
+  JnAiAccess access = win->enhancer != NULL ? win->enhancer->access (win->enhancer) : JN_AI_NONE;
+  gtk_widget_set_visible (win->ai_forget, access == JN_AI_SAVED_KEY);
+  if (access == JN_AI_NONE)
+    {
+      say_ai (win, "Enhance uses Google's Gemini, with access of your own: save an API key here, or sign in with "
+                   "gcloud auth application-default login.", FALSE);
+      return;
+    }
+  g_autofree char *how = win->enhancer->describe (win->enhancer);
+  g_autofree char *line = g_strdup_printf ("Enhance uses %s.", how);
+  say_ai (win, line, FALSE);
+}
+
+/* A key typed but not saved does not wait there for the next look. */
+static void
+on_ai_menu_closed (GtkPopover *menu, gpointer data)
+{
+  (void) menu;
+  JnWindow *win = data;
+  gtk_editable_set_text (GTK_EDITABLE (win->ai_entry), "");
+}
+
+static void
+on_save_key (GtkWidget *w, gpointer data)
+{
+  (void) w;
+  JnWindow *win = data;
+  g_autoptr (GError) error = NULL;
+  if (win->enhancer == NULL)
+    return;
+  if (!win->enhancer->set_key (win->enhancer, gtk_editable_get_text (GTK_EDITABLE (win->ai_entry)), &error))
+    {
+      say_ai (win, error->message, TRUE); /* in the menu, where the key was typed */
+      return;
+    }
+  gtk_menu_button_popdown (GTK_MENU_BUTTON (win->ai_button));
+  set_status (win, "The API key is saved in your login keyring. Enhance uses it from now on.");
+}
+
+static void
+on_forget_key (GtkButton *b, gpointer data)
+{
+  (void) b;
+  JnWindow *win = data;
+  gtk_menu_button_popdown (GTK_MENU_BUTTON (win->ai_button));
+  if (win->enhancer != NULL)
+    win->enhancer->set_key (win->enhancer, NULL, NULL);
+  set_status (win, "The API key is forgotten on this computer. To stop it everywhere, delete it at Google too.");
+}
+
+static void
+on_get_key (GtkButton *b, gpointer data)
+{
+  (void) b;
+  JnWindow *win = data;
+  if (win->open (KEY_PAGE, NULL))
+    return;
+  gdk_clipboard_set_text (gtk_widget_get_clipboard (GTK_WIDGET (win)), KEY_PAGE);
+  say_ai (win, "Your web browser could not be opened. Keys are made at " KEY_PAGE " (copied).", TRUE);
+}
+
+GtkWidget *
+jn_window_ai_menu (JnWindow *win)
+{
+  return GTK_WIDGET (gtk_menu_button_get_popover (GTK_MENU_BUTTON (win->ai_button)));
+}
+
+const char *
+jn_window_ai_line (JnWindow *win)
+{
+  return gtk_label_get_text (GTK_LABEL (win->ai_line));
+}
+
+void
+jn_window_set_opener (JnWindow *win, JrLaunch open)
+{
+  win->open = open;
+}
+
+/* ---- the header's menus --------------------------------------------------------- */
+
+/* The line of small text a menu starts with. */
+static GtkWidget *
+menu_line (GtkWidget *box)
+{
+  GtkWidget *line = gtk_label_new ("");
+  gtk_label_set_wrap (GTK_LABEL (line), TRUE);
+  gtk_label_set_max_width_chars (GTK_LABEL (line), 34);
+  gtk_label_set_xalign (GTK_LABEL (line), 0.0f);
+  gtk_widget_add_css_class (line, "faint");
+  gtk_box_append (GTK_BOX (box), line);
+  return line;
+}
+
+static GtkWidget *
+menu_item (JnWindow *win, GtkWidget *box, const char *label, GCallback clicked)
+{
+  GtkWidget *b = gtk_button_new_with_label (label);
+  gtk_widget_add_css_class (b, "flat");
+  gtk_widget_set_halign (gtk_button_get_child (GTK_BUTTON (b)), GTK_ALIGN_START);
+  g_signal_connect (b, "clicked", clicked, win);
+  gtk_box_append (GTK_BOX (box), b);
+  return b;
+}
+
+static GtkWidget *
+build_ai_menu (JnWindow *win)
+{
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
+  gtk_widget_add_css_class (box, "header-menu");
+  win->ai_line = menu_line (box);
+  win->ai_entry = gtk_password_entry_new ();
+  gtk_password_entry_set_show_peek_icon (GTK_PASSWORD_ENTRY (win->ai_entry), TRUE);
+  g_object_set (win->ai_entry, "placeholder-text", "Paste a Gemini API key", NULL);
+  g_signal_connect (win->ai_entry, "activate", G_CALLBACK (on_save_key), win);
+  gtk_box_append (GTK_BOX (box), win->ai_entry);
+  menu_item (win, box, "Save the key", G_CALLBACK (on_save_key));
+  menu_item (win, box, "Get a key from Google\xe2\x80\xa6", G_CALLBACK (on_get_key));
+  win->ai_forget = menu_item (win, box, "Forget the key", G_CALLBACK (on_forget_key));
+  GtkWidget *pop = gtk_popover_new ();
+  gtk_popover_set_child (GTK_POPOVER (pop), box);
+  g_signal_connect (pop, "show", G_CALLBACK (on_ai_menu_shown), win);
+  g_signal_connect (pop, "closed", G_CALLBACK (on_ai_menu_closed), win);
+  win->ai_button = gtk_menu_button_new ();
+  gtk_menu_button_set_popover (GTK_MENU_BUTTON (win->ai_button), pop);
+  gtk_widget_add_css_class (win->ai_button, "nav");
+  gtk_widget_add_css_class (win->ai_button, "enhance");
+  gtk_widget_set_tooltip_text (win->ai_button, "How Enhance reaches Gemini: an API key or your sign-in");
+  gtk_widget_set_visible (win->ai_button, FALSE);
+  return win->ai_button;
 }
 
 /* ---- leaving ---------------------------------------------------------------- */
@@ -1189,6 +1366,7 @@ jn_window_class_init (JnWindowClass *klass)
 static void
 jn_window_init (JnWindow *win)
 {
+  win->open = jr_open_uri;
   win->close_limit_ms = 60 * 1000; /* a minute: what is done by then is kept */
   gtk_window_set_title (GTK_WINDOW (win), "Notes");
   gtk_window_set_default_size (GTK_WINDOW (win), 1080, 680);
@@ -1203,6 +1381,7 @@ jn_window_init (JnWindow *win)
   gtk_widget_set_visible (win->nav, FALSE);
   gtk_header_bar_pack_start (GTK_HEADER_BAR (header), win->nav);
   win->title = gtk_label_new ("Notes");
+  gtk_label_set_ellipsize (GTK_LABEL (win->title), PANGO_ELLIPSIZE_END); /* a long name never widens the window */
   gtk_widget_add_css_class (win->title, "title-text");
   gtk_header_bar_pack_start (GTK_HEADER_BAR (header), win->title);
   win->export_button = header_button ("Export .md", "Save the whole topic as Markdown (Ctrl+E)",
@@ -1215,7 +1394,11 @@ jn_window_init (JnWindow *win)
   win->enhance_button = header_button ("\xe2\x9c\xa6 Enhance", "Write an enhanced copy from your note and its sources",
                                        G_CALLBACK (on_enhance), win);
   gtk_widget_add_css_class (win->enhance_button, "enhance");
-  gtk_header_bar_pack_end (GTK_HEADER_BAR (header), win->enhance_button);
+  GtkWidget *enhance = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class (enhance, "linked");
+  gtk_box_append (GTK_BOX (enhance), win->enhance_button);
+  gtk_box_append (GTK_BOX (enhance), build_ai_menu (win));
+  gtk_header_bar_pack_end (GTK_HEADER_BAR (header), enhance);
   win->markdown = gtk_toggle_button_new_with_label ("Markdown");
   gtk_widget_add_css_class (win->markdown, "nav");
   gtk_widget_set_tooltip_text (win->markdown, "Type Markdown by hand (Ctrl+M)");
@@ -1765,31 +1948,15 @@ on_drive_item (GtkButton *b, gpointer data)
 }
 
 static GtkWidget *
-drive_item (JnWindow *win, GtkWidget *box, const char *label)
-{
-  GtkWidget *b = gtk_button_new_with_label (label);
-  gtk_widget_add_css_class (b, "flat");
-  gtk_widget_set_halign (gtk_button_get_child (GTK_BUTTON (b)), GTK_ALIGN_START);
-  g_signal_connect (b, "clicked", G_CALLBACK (on_drive_item), win);
-  gtk_box_append (GTK_BOX (box), b);
-  return b;
-}
-
-static GtkWidget *
 build_drive_menu (JnWindow *win)
 {
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
-  gtk_widget_add_css_class (box, "drive-menu");
-  win->drive_line = gtk_label_new ("");
-  gtk_label_set_wrap (GTK_LABEL (win->drive_line), TRUE);
-  gtk_label_set_max_width_chars (GTK_LABEL (win->drive_line), 34);
-  gtk_label_set_xalign (GTK_LABEL (win->drive_line), 0.0f);
-  gtk_widget_add_css_class (win->drive_line, "faint");
-  gtk_box_append (GTK_BOX (box), win->drive_line);
-  win->sign_in = drive_item (win, box, "Sign in with Google");
-  win->backup_topic = drive_item (win, box, "Back up this topic");
-  win->backup_all = drive_item (win, box, "Back up everything");
-  win->sign_out = drive_item (win, box, "Sign out");
+  gtk_widget_add_css_class (box, "header-menu");
+  win->drive_line = menu_line (box);
+  win->sign_in = menu_item (win, box, "Sign in with Google", G_CALLBACK (on_drive_item));
+  win->backup_topic = menu_item (win, box, "Back up this topic", G_CALLBACK (on_drive_item));
+  win->backup_all = menu_item (win, box, "Back up everything", G_CALLBACK (on_drive_item));
+  win->sign_out = menu_item (win, box, "Sign out", G_CALLBACK (on_drive_item));
   GtkWidget *pop = gtk_popover_new ();
   gtk_popover_set_child (GTK_POPOVER (pop), box);
   win->drive_button = gtk_menu_button_new ();

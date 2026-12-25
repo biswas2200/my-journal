@@ -13,6 +13,7 @@
 #include "clock_bar.h"
 #include "driveclient.h"
 #include "notesdb.h"
+#include "openuri.h"
 
 #define JN_TYPE_WINDOW (jn_window_get_type ())
 G_DECLARE_FINAL_TYPE (JnWindow, jn_window, JN, WINDOW, GtkApplicationWindow)
@@ -43,8 +44,16 @@ char     *jn_window_export         (JnWindow *win, GError **error);
 /* The AI that writes enhanced copies (taken over; NULL: no AI). */
 void      jn_window_set_enhancer   (JnWindow *win, JnEnhancer *enhancer);
 /* Asks for an enhanced copy of the open session: the first time, after
- * a question about what is sent where. FALSE if it did not start. */
+ * a question about what is sent where (once for an API key, once for a
+ * Google Cloud sign-in: their terms differ). With no way to Gemini set
+ * up, opens the menu beside the button. FALSE if it did not start. */
 gboolean  jn_window_enhance        (JnWindow *win);
+/* The ▾ menu beside Enhance: how Gemini is reached (its line), and an
+ * API key to save or forget. For tests. */
+GtkWidget  *jn_window_ai_menu      (JnWindow *win);
+const char *jn_window_ai_line      (JnWindow *win);
+/* Opens Google's page for keys; the browser unless a test says so. */
+void      jn_window_set_opener     (JnWindow *win, JrLaunch open);
 /* The enhanced copy (or reference) on screen, as Markdown, or NULL. */
 char     *jn_window_enhanced_text  (JnWindow *win);
 /* The topic reference: every enhanced copy of the topic, oldest first,
